@@ -373,7 +373,7 @@ export function SignUpScreen({
               Privacy Policy
             </a>
             .{" "}
-            <a href="https://rielincos.com/about" target="_blank" rel="noreferrer" className="font-semibold text-cyan-300 underline underline-offset-2">
+            <a href="https://rielincos.com" target="_blank" rel="noreferrer" className="font-semibold text-cyan-300 underline underline-offset-2">
               Read about RielOS
             </a>
             , the console behind Sportykit.
