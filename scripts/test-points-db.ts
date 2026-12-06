@@ -8,6 +8,7 @@
  * one-time tasks, and the epoch reset.
  */
 import {
+  creditLedger,
   REFERRAL_COINS,
   REFERRAL_POINTS,
   WELCOME_COINS,
@@ -20,6 +21,15 @@ import {
   pointsToNaira,
 } from "../src/lib/points";
 import { inviteFor, payReferral } from "../src/lib/referrals";
+import {
+  PAYOUT_FLOOR_COINS,
+  PAYOUT_FLOOR_NAIRA,
+  PAYOUT_THRESHOLD_POINTS,
+  pointsToNaira as floorNaira,
+  readAccount,
+  requestPayout,
+  savePayoutAccount,
+} from "../src/lib/rewards";
 import { nextPopupFor, recordPopupEvent } from "../src/lib/popups";
 import { db } from "../src/db";
 import { sql } from "drizzle-orm";
@@ -46,6 +56,10 @@ async function clean() {
   await attempt(() => db.execute(sql`DELETE FROM scraypr_popup_state WHERE user_id = ${USER}`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_referrals WHERE referrer_id = ${USER} OR referred_id IN (${USER}, ${USER + 1})`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_invites WHERE user_id = ${USER}`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_payout_requests WHERE user_id = ${USER}`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_reward_events WHERE user_id = ${USER}`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_reward_accounts WHERE user_id = ${USER}`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_payout_accounts WHERE user_id = ${USER}`));
 }
 
 (async () => {
@@ -167,6 +181,46 @@ async function clean() {
   check("referral · the same friend cannot pay twice", paidAgain.awarded, 0);
   const selfRef = await payReferral(mineAgain.code, USER);
   check("referral · you cannot refer yourself", selfRef.awarded, 0);
+
+  // -------------------------------------------------------- the cash-out floor
+  check("cash-out · the floor is ₦2,000", PAYOUT_FLOOR_NAIRA, 2000);
+  check("cash-out · 200,000 coins of it", PAYOUT_FLOOR_COINS, 200_000);
+  check("cash-out · which is 20,000,000 points", PAYOUT_THRESHOLD_POINTS, 20_000_000);
+  check("cash-out · and 20,000,000 points really is ₦2,000", floorNaira(20_000_000), 2000);
+  check("cash-out · 10,000 points is ₦1, not ₦10,000", floorNaira(10_000), 1);
+
+  {
+    const below = await readAccount(USER);
+    check("cash-out · an ordinary balance cannot cash out", below.canRequestPayout, false);
+    check("cash-out · and it is told how far away the floor is", below.payoutFloor.naira, 2000);
+    await savePayoutAccount(USER, {
+      bankName: "Test Bank",
+      accountNumber: "0123456789",
+      accountName: "Test Account",
+    });
+    let refused = "";
+    try {
+      await requestPayout(USER);
+    } catch (e) {
+      refused = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      "cash-out · asking below the floor is refused, in coins",
+      /200,000 coins/.test(refused) && /₦2,000/.test(refused),
+      true
+    );
+    console.log(`   (refusal reads: ${refused})`);
+  }
+
+  {
+    // Put the account exactly on the floor and check the door opens.
+    const owed = PAYOUT_THRESHOLD_POINTS - (await pointsFor(USER)).points;
+    if (owed > 0) await creditLedger(USER, "test_topup", owed, "test top-up to the floor");
+    const at = await readAccount(USER);
+    check("cash-out · at the floor the button unlocks", at.canRequestPayout, true);
+    check("cash-out · the floor is worth ₦2,000 when cashed", Math.round(floorNaira(at.points)), 2000);
+    check("cash-out · nothing left to reach", at.payoutFloor.coinsRemaining, 0);
+  }
 
   // ------------------------------------------------------------ the archive
   const arch = await db.execute<{ n: number }>(sql`SELECT COUNT(*)::int AS n FROM scraypr_point_ledger_v1_archive`);

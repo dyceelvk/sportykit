@@ -27,6 +27,13 @@ export interface RewardAccountDTO {
   betsToUnlock: number;
   betsWon: number;
   payoutThreshold: number;
+  payoutFloor?: {
+    naira: number;
+    coins: number;
+    points: number;
+    coinsRemaining: number;
+    progress: number;
+  };
   canRequestPayout: boolean;
 }
 
@@ -287,8 +294,11 @@ export function RewardsView({ onBack }: { onBack: () => void }) {
               </p>
               <p className="text-[10px] text-slate-400">= {naira(account.pointsNaira)}</p>
               <p className="mt-1.5 text-[9px] text-slate-400">
-                {account.points.toLocaleString()}/{account.payoutThreshold.toLocaleString()} to
-                cash out
+                {account.canRequestPayout
+                  ? `Ready to cash out — floor is ${naira(account.payoutFloor?.naira ?? 2000)}`
+                  : `${(account.payoutFloor?.coinsRemaining ?? 0).toLocaleString()} coins to the ${naira(
+                      account.payoutFloor?.naira ?? 2000
+                    )} floor`}
               </p>
             </div>
           </div>
@@ -404,7 +414,9 @@ export function RewardsView({ onBack }: { onBack: () => void }) {
           <div className="rounded-2xl p-3 bg-gradient-to-b from-[var(--sf-panel)] to-[var(--sf-panel)] border border-purple-400/30 space-y-2">
             <p className="text-[11px] font-bold text-white">Cash out</p>
             <p className="text-[9.5px] text-slate-400">
-              1 point = ₦1. Staff fund your account once you reach ₦2,000.
+              Cash-out starts at {naira(account.payoutFloor?.naira ?? 2000)} —{" "}
+              {(account.payoutFloor?.coins ?? 200_000).toLocaleString()} coins. Staff transfer it to
+              the account below.
             </p>
             <button
               type="button"
@@ -415,7 +427,7 @@ export function RewardsView({ onBack }: { onBack: () => void }) {
               <Send className="w-3.5 h-3.5" />
               {account.canRequestPayout
                 ? `Cash out ${naira(account.pointsNaira)}`
-                : `Need ${naira(account.payoutThreshold - account.points)} more`}
+                : `${(account.payoutFloor?.coinsRemaining ?? 0).toLocaleString()} coins to go`}
             </button>
             {!payoutAccount && (
               <p className="text-[9px] text-amber-300 flex items-start gap-1">

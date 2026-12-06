@@ -492,6 +492,13 @@ export function AccountView({
               Cash out points
               <ChevronRight className="w-4 h-4" />
             </button>
+            <p className="-mt-1 text-center text-[10.5px] text-slate-400">
+              Cash-out opens at ₦2,000 — 200,000 coins. You are holding{" "}
+              <span className="font-bold text-amber-200">
+                {(pointsState?.coins ?? 0).toLocaleString()} coins
+              </span>
+              .
+            </p>
           </div>
         )}
 

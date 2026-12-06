@@ -2,8 +2,7 @@
  * Sportykit rewards — coins, points, payout accounts, and the anti-fraud ledger.
  *
  * THE ECONOMY (server-authoritative, never client-trusted)
- *   • Every new account starts with 1,000 coins. At the launch rate of ₦1 = 10
- *     coins that is worth ₦100.
+ *   • 100 points = 1 coin, 100 coins = ₦1. Signing up pays 100 coins.
  *   • Coins are STATIC until the player has played 100 bets placed from a code
  *     this app issued. Nothing in the client can change that counter.
  *   • Points are ONE balance. The loyalty ledger in `points.ts` (the number in
@@ -14,8 +13,9 @@
  *     "0/2,000 to cash out". That column is now dead weight, reconciled on first
  *     read and left at zero.
  *   • A winning code claim pays 150 points into that same balance.
- *   • Points become withdrawable at 2,000 points = ₦2,000. Payouts are executed
- *     by Sportykit staff (bank transfer), never by an automated wallet.
+ *   • Cash-out opens at ₦2,000 — 200,000 coins, 20,000,000 points — and pays out
+ *     the balance at the same rate it was earned at. Payouts are executed by
+ *     Sportykit staff (bank transfer), never by an automated wallet.
  *
  * ANTI-CHEAT
  * Every code we hand a user is registered in `scraypr_code_issues` with a server
@@ -49,13 +49,23 @@ export const COINS_UNLOCK_BETS = 100;
 /** Points for a verified winning code — one task's worth, paid once per claim. */
 export const POINTS_PER_WIN = 10;
 /**
- * Points before a payout can be requested: 10,000 points = 100 coins = ₦1.
- * Payments are out of scope for this build; the threshold exists so the screen
- * has a number to show, and it is the one line to change when they are in scope.
+ * THE CASH-OUT FLOOR
+ *
+ *   ₦2,000 — and it is counted in coins, because coins are what a player holds:
+ *   2,000 × 100 = 200,000 coins = 20,000,000 points.
+ *
+ * Below the floor the button is not offered at all; the Account screen shows how
+ * far away it is instead, in the same coins the balance is written in.
  */
-export const PAYOUT_THRESHOLD_POINTS = 10_000;
+export const PAYOUT_FLOOR_NAIRA = 2_000;
+export const PAYOUT_FLOOR_COINS = PAYOUT_FLOOR_NAIRA * COINS_PER_NAIRA; // 200,000
+export const PAYOUT_THRESHOLD_POINTS = PAYOUT_FLOOR_COINS * 100; // 20,000,000
 
 export const coinsToNaira = (coins: number) => Math.floor(coins / COINS_PER_NAIRA);
+/** Coins back to points, so a floor written in naira can be compared to a balance. */
+export const coinsToPoints = (coins: number) => coins * 100;
+/** The naira a points balance is actually worth: 10,000 points = ₦1. */
+export const pointsToNaira = (points: number) => points / (100 * COINS_PER_NAIRA);
 
 /* -------------------------------- Schema --------------------------------- */
 
@@ -193,6 +203,14 @@ export interface RewardAccount {
   betsToUnlock: number;
   betsWon: number;
   payoutThreshold: number;
+  /** The cash-out floor, in the three units a player can be shown it in. */
+  payoutFloor: {
+    naira: number;
+    coins: number;
+    points: number;
+    coinsRemaining: number;
+    progress: number;
+  };
   canRequestPayout: boolean;
 }
 
@@ -271,6 +289,15 @@ export async function readAccount(userId: number): Promise<RewardAccount> {
     betsToUnlock: Math.max(0, COINS_UNLOCK_BETS - row.bets_played),
     betsWon: row.bets_won,
     payoutThreshold: PAYOUT_THRESHOLD_POINTS,
+    // Everything the screen needs to say "₦2,000 to cash out, 1,340 coins to go"
+    // without any component doing its own arithmetic.
+    payoutFloor: {
+      naira: PAYOUT_FLOOR_NAIRA,
+      coins: PAYOUT_FLOOR_COINS,
+      points: PAYOUT_THRESHOLD_POINTS,
+      coinsRemaining: Math.max(0, PAYOUT_FLOOR_COINS - Math.floor(points / 100)),
+      progress: Math.min(1, points / PAYOUT_THRESHOLD_POINTS),
+    },
     canRequestPayout: points >= PAYOUT_THRESHOLD_POINTS,
   };
 }
@@ -403,12 +430,17 @@ export async function requestPayout(userId: number): Promise<PayoutRequest> {
 
   if (!payoutAccount) throw new Error("Add your payout account first.");
   if (account.points < PAYOUT_THRESHOLD_POINTS) {
+    const short = PAYOUT_FLOOR_COINS - Math.floor(account.points / 100);
     throw new Error(
-      `You need ${PAYOUT_THRESHOLD_POINTS.toLocaleString()} points to cash out. You have ${account.points.toLocaleString()}.`
+      `Cash-out starts at ₦${PAYOUT_FLOOR_NAIRA.toLocaleString()} — ${PAYOUT_FLOOR_COINS.toLocaleString()} coins. ` +
+        `You are ${short.toLocaleString()} coins short of that.`
     );
   }
 
-  const amountNaira = account.points; // 1 point = ₦1
+  /* What those points are actually worth. The old line here read `points` as
+     naira, which was true only when 1 point = ₦1; under this economy 10,000
+     points = ₦1, so that line would have promised a hundred times the money. */
+  const amountNaira = pointsToNaira(account.points);
 
   /* Debit the one balance. The `WHERE points >= …` makes it atomic: if the
      balance moved between the check above and here, nothing is deducted and
