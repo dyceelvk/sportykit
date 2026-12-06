@@ -43,14 +43,33 @@ export const POINTS_PER_NAIRA = POINTS_PER_COIN * COINS_PER_NAIRA;
 /** Every completed task pays this, once. */
 export const TASK_POINTS = 10;
 /** Coming back to the app pays this, every day it happens. */
-export const RETURN_POINTS = 50;
-/** A new account starts at zero: the task list and the return bonus are the economy. */
-export const WELCOME_POINTS = 0;
+export const RETURN_POINTS = 100;
+/**
+ * Signing up pays 100 coins (10 000 points = ₦1) the moment the account exists —
+ * it is the first thing the welcome screen promises, so it is the first thing the
+ * ledger should be able to show.
+ */
+export const WELCOME_POINTS = 10_000;
+export const WELCOME_COINS = WELCOME_POINTS / POINTS_PER_COIN;
+/**
+ * A friend who joins on your link pays 2 000 coins (200 000 points = ₦20). It is
+ * paid to the person who invited, once per friend, and only for an account that
+ * really does join — the unique index on `scraypr_referrals.referred_id` is what
+ * makes "once per friend" true even under a double submit.
+ */
+export const REFERRAL_POINTS = 200_000;
+export const REFERRAL_COINS = REFERRAL_POINTS / POINTS_PER_COIN;
+/** Guard rail against a link being farmed; raise it if you ever want to. */
+export const REFERRAL_CAP = 100;
 
 export const pointsToCoins = (points: number) => Math.floor(Math.max(0, points) / POINTS_PER_COIN);
 export const coinsToNaira = (coins: number) => Math.max(0, coins) / COINS_PER_NAIRA;
 /** Points as naira, for display: 12 345 points → 1.23 (₦). */
 export const pointsToNaira = (points: number) => pointsToCoins(points) / COINS_PER_NAIRA;
+
+/** "2,000 coins" — the way the app should say it. */
+export const coinLabel = (points: number) =>
+  `${pointsToCoins(points).toLocaleString("en-NG")} coin${pointsToCoins(points) === 1 ? "" : "s"}`;
 
 export type PointAction =
   | "daily_return"
@@ -402,6 +421,60 @@ export async function adjustPoints(
     WHERE user_id = ${userId}
   `);
   return next;
+}
+
+/**
+ * Put points in the ledger and on the total. Shared by the welcome bonus and the
+ * referral bonus, which are grants rather than tasks: they have no entry in
+ * POINT_RULES because nobody "completes" them.
+ */
+export async function creditLedger(
+  userId: number,
+  action: string,
+  points: number,
+  note: string
+): Promise<void> {
+  await ensurePointsSchema();
+  await totalsFor(userId);
+  await db.execute(sql`
+    INSERT INTO scraypr_point_ledger (user_id, action, points, note)
+    VALUES (${userId}, ${action}, ${points}, ${note})
+  `);
+  await db.execute(sql`
+    UPDATE scraypr_point_totals
+    SET points = points + ${points},
+        lifetime = lifetime + ${Math.max(0, points)},
+        updated_at = NOW()
+    WHERE user_id = ${userId}
+  `);
+}
+
+/**
+ * The sign-up bonus: 100 coins, once per account. The partial unique index makes
+ * a second credit impossible even if the client retries the sign-up call.
+ */
+export async function grantWelcomeBonus(userId: number): Promise<number> {
+  await ensurePointsSchema();
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS scraypr_point_ledger_welcome_once
+      ON scraypr_point_ledger (user_id) WHERE action = 'welcome_bonus'
+  `);
+  const already = await db.execute<{ id: number }>(sql`
+    SELECT id FROM scraypr_point_ledger
+    WHERE user_id = ${userId} AND action = 'welcome_bonus' LIMIT 1
+  `);
+  if (already.rows[0]) return 0;
+  try {
+    await creditLedger(
+      userId,
+      "welcome_bonus",
+      WELCOME_POINTS,
+      `Sign-up bonus — ${WELCOME_COINS} coins`
+    );
+  } catch {
+    return 0; // the index caught a concurrent credit; the first one stands
+  }
+  return WELCOME_POINTS;
 }
 
 /* --------------------------------- Earn ----------------------------------- */

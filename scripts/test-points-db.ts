@@ -7,7 +7,19 @@
  * the database behaviour being checked — the unique index, the daily guard, the
  * one-time tasks, and the epoch reset.
  */
-import { pointsFor, earnPoints, POINT_RULES, pointsToCoins, pointsToNaira } from "../src/lib/points";
+import {
+  REFERRAL_COINS,
+  REFERRAL_POINTS,
+  WELCOME_COINS,
+  WELCOME_POINTS,
+  grantWelcomeBonus,
+  pointsFor,
+  earnPoints,
+  POINT_RULES,
+  pointsToCoins,
+  pointsToNaira,
+} from "../src/lib/points";
+import { inviteFor, payReferral } from "../src/lib/referrals";
 import { nextPopupFor, recordPopupEvent } from "../src/lib/popups";
 import { db } from "../src/db";
 import { sql } from "drizzle-orm";
@@ -32,6 +44,8 @@ async function clean() {
   await attempt(() => db.execute(sql`DELETE FROM scraypr_point_ledger WHERE user_id = ${USER}`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_point_totals WHERE user_id = ${USER}`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_popup_state WHERE user_id = ${USER}`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_referrals WHERE referrer_id = ${USER} OR referred_id IN (${USER}, ${USER + 1})`));
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_invites WHERE user_id = ${USER}`));
 }
 
 (async () => {
@@ -49,13 +63,21 @@ async function clean() {
 
   // ------------------------------------------------------------- a new player
   const fresh = await pointsFor(USER);
-  check("new account · starts at zero", fresh.points, 0);
+  check("new account · starts at zero (before the welcome bonus)", fresh.points, 0);
   check("new account · no coins yet", fresh.coins, 0);
+
+  // ------------------------------------------------------- the sign-up bonus
+  check("welcome · 100 coins is what the screen promises", WELCOME_COINS, 100);
+  check("welcome · paid once", (await grantWelcomeBonus(USER)), WELCOME_POINTS);
+  check("welcome · a retry pays nothing", (await grantWelcomeBonus(USER)), 0);
+  const welcomed = await pointsFor(USER);
+  check("welcome · the balance shows 100 coins", welcomed.coins, 100);
+  check("welcome · 10 000 points is ₦1", welcomed.naira, 1);
   check("new account · nothing done", fresh.tasksDone, 0);
 
   // -------------------------------------------------------------- the return
   const first = await earnPoints(USER, "daily_return");
-  check("return · pays 50", first.awarded, 50);
+  check("return · pays 100", first.awarded, 100);
   const second = await earnPoints(USER, "daily_return");
   check("return · refuses a second time today", second.awarded, 0);
   check("return · and says why", /today/i.test(second.reason ?? ""), true);
@@ -76,28 +98,75 @@ async function clean() {
 
   // ------------------------------------------------------------- the balance
   const after = await pointsFor(USER);
-  check("balance · 50 + 10 + 10", after.points, 70);
-  check("balance · 70 points is still 0 coins", after.coins, 0);
+  check("balance · 10 000 + 100 + 10 + 10", after.points, 10_120);
+  check("balance · 101 coins", after.coins, 101);
   check("balance · two one-time tasks done (the return is not a task)", after.tasksDone, 2);
   check("balance · returned today", after.returnedToday, true);
-  check("balance · a coin is still 30 points away", 100 - after.points, 30);
 
   // ------------------------------------------------------- the popup calendar
   const p0 = await nextPopupFor(USER, 10);
   check("popup · contribution first, ten seconds in", p0.decision?.kind, "contribution");
   check("popup · not before ten seconds", (await nextPopupFor(USER, 5)).decision, null);
   await recordPopupEvent(USER, "shown", { kind: "contribution" });
-  const p1 = await nextPopupFor(USER, 12);
-  check("popup · then the first survey", p1.decision?.variant, "signup");
-  await recordPopupEvent(USER, "shown", { kind: "survey" });
-  const p2 = await nextPopupFor(USER, 60);
-  check("popup · nothing more until thirty minutes of use", p2.decision, null);
+
+  const pNoSurvey = await nextPopupFor(USER, 60);
+  check("popup · nothing on the way in any more", pNoSurvey.decision, null);
+
   await recordPopupEvent(USER, "heartbeat", { seconds: 1800 });
-  const p3 = await nextPopupFor(USER, 60);
-  check("popup · thirty minutes of use brings the second ask", p3.decision?.variant, "usage");
+  const p1 = await nextPopupFor(USER, 60);
+  check("popup · thirty minutes of use brings the first ask", p1.decision?.variant, "usage");
+  await recordPopupEvent(USER, "shown", { kind: "survey" });
   await recordPopupEvent(USER, "answered", { kind: "survey" });
-  const p4 = await nextPopupFor(USER, 600);
-  check("popup · answering buys three days of quiet", p4.decision, null);
+
+  const pSameVisit = await nextPopupFor(USER, 1200);
+  check("popup · the same visit gets no second ask", pSameVisit.decision, null);
+
+  // The next visit: a session that began after the answer.
+  await db.execute(sql`
+    UPDATE scraypr_popup_state
+    SET session_started_at = NOW() + INTERVAL '1 hour',
+        last_session_at = NOW() + INTERVAL '1 hour'
+    WHERE user_id = ${USER}
+  `);
+  const p2 = await nextPopupFor(USER, 10);
+  check("popup · the next visit asks how the last bet went", p2.decision?.variant, "no_bet");
+  await recordPopupEvent(USER, "shown", { kind: "survey" });
+  await recordPopupEvent(USER, "answered", { kind: "survey" });
+
+  // Three days later.
+  await db.execute(sql`
+    UPDATE scraypr_popup_state
+    SET survey_answered_at = NOW() - INTERVAL '4 days',
+        session_started_at = NOW() - INTERVAL '1 minute'
+    WHERE user_id = ${USER}
+  `);
+  const p3 = await nextPopupFor(USER, 10);
+  check("popup · three days later it is 'how is Sportykit treating you'", p3.decision?.variant, "treating");
+  await recordPopupEvent(USER, "shown", { kind: "survey" });
+  await recordPopupEvent(USER, "answered", { kind: "survey" });
+
+  // Six days after that answer.
+  await db.execute(sql`
+    UPDATE scraypr_popup_state
+    SET survey_answered_at = NOW() - INTERVAL '7 days',
+        session_started_at = NOW() - INTERVAL '1 minute'
+    WHERE user_id = ${USER}
+  `);
+  const p4 = await nextPopupFor(USER, 10);
+  check("popup · six days later it is the last bet again", p4.decision?.variant, "no_bet");
+
+  // ------------------------------------------------------------- referrals
+  const friend = USER + 1;
+  check("referral · an invite code is created", (await inviteFor(USER)).code.length > 0, true);
+  const mineAgain = await inviteFor(USER);
+  check("referral · the code never changes", mineAgain.code, (await inviteFor(USER)).code);
+  const paid = await payReferral(mineAgain.code, friend);
+  check("referral · a joined friend pays the inviter", paid.awarded, REFERRAL_POINTS);
+  check("referral · 2 000 coins", REFERRAL_COINS, 2000);
+  const paidAgain = await payReferral(mineAgain.code, friend);
+  check("referral · the same friend cannot pay twice", paidAgain.awarded, 0);
+  const selfRef = await payReferral(mineAgain.code, USER);
+  check("referral · you cannot refer yourself", selfRef.awarded, 0);
 
   // ------------------------------------------------------------ the archive
   const arch = await db.execute<{ n: number }>(sql`SELECT COUNT(*)::int AS n FROM scraypr_point_ledger_v1_archive`);

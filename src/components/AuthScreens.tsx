@@ -16,6 +16,7 @@ import {
   Send,
   Download,
   Share2,
+  Gift,
 } from "lucide-react";
 import { EXTERNAL_LINK_PROPS, TELEGRAM_CHANNEL_URL } from "@/lib/community";
 import { SportykitLogo } from "./SportykitGraphics";
@@ -90,6 +91,19 @@ export function SplashScreen({
         </h2>
         <p className="mt-1.5 text-sm font-medium text-cyan-300/90 tracking-wide">
           Predict • Win • Enjoy
+        </p>
+
+        {/* The bonus is the reason to press the button, so it sits next to the
+            button — not two screens deep in a settings list. */}
+        <div className="mt-4 flex items-center gap-2 rounded-full border border-[var(--sf-accent)]/35 bg-[var(--sf-accent)]/[0.09] px-4 py-2">
+          <Gift className="w-4 h-4 text-[var(--sf-accent)]" />
+          <span className="text-[13px] font-semibold text-white">
+            Sign up and get <span className="text-[var(--sf-accent)]">100 coins</span> free
+          </span>
+        </div>
+        <p className="mt-2 text-[11.5px] leading-snug text-slate-400">
+          Invite a friend and earn 2,000 coins when they join — keep your points and
+          use them on bets.
         </p>
       </div>
 

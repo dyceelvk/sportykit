@@ -30,6 +30,10 @@ export interface PointsState {
   tasksDone: number;
   tasksTotal: number;
   rates: { pointsPerCoin: number; coinsPerNaira: number; pointsPerNaira: number };
+  /** Rates the screens render, so no component hardcodes 50 or 100 ever again. */
+  returnPoints?: number;
+  welcomeCoins?: number;
+  referralCoins?: number;
   history: { id: number; action: string; note: string; points: number; at: string }[];
 }
 

@@ -11,6 +11,8 @@ import {
   verifyAuthPassword,
 } from "@/lib/supabase-auth";
 import { recoveryMail, sendMail, welcomeMail } from "@/lib/mail";
+import { grantWelcomeBonus, WELCOME_POINTS } from "@/lib/points";
+import { payReferral } from "@/lib/referrals";
 import crypto from "crypto";
 import {
   createSessionToken,
@@ -515,9 +517,10 @@ export async function POST(req: NextRequest) {
           username,
           email: cleanEmail,
           passwordHash: hashPassword(password),
-          // 1,000 coins = ₦100 at the launch rate. Set explicitly so accounts
-          // created before the coin economy existed can't inherit the old 2,450.
-          walletPoints: 1000,
+          // The sign-up bonus the welcome screen promises: 100 coins. The ledger
+          // below is the balance the app actually reads; this column is kept in
+          // step for anything that still looks at the old field.
+          walletPoints: WELCOME_POINTS,
         })
         .returning();
 
@@ -525,6 +528,21 @@ export async function POST(req: NextRequest) {
 
       // Every account gets its permanent public code the moment it exists.
       const userCode = await ensureUserCode(created.id);
+
+      // The 100 coins the welcome screen promised, written to the ledger before
+      // the response goes out so the first screen they see already shows it. It
+      // pays once per account — the index makes a retried sign-up harmless.
+      await grantWelcomeBonus(created.id);
+
+      // And if they arrived on a friend's link, the friend is paid now. A failure
+      // here is logged, never surfaced: it must not cost them their account.
+      const refCode =
+        String(body.referralCode ?? "").trim() ||
+        String(req.cookies.get("sk_ref")?.value ?? "").trim();
+      if (refCode) {
+        const paid = await payReferral(refCode, created.id);
+        if (!paid.ok) console.warn("[signup] referral not paid:", paid.reason);
+      }
 
       // The welcome mail carries that code, so it survives a lost phone. A mail
       // failure must never cost somebody the account they just created, so it is

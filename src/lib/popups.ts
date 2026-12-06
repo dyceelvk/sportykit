@@ -8,17 +8,14 @@
  * THE CONTRIBUTION CARD  (only for someone who has not contributed)
  *   · ten seconds after they sign up or sign in,
  *   · then once a day, every day they open the app, until they are marked as a
- *     contributor. A returning visitor inside their first 24 hours gets it on
- *     that same ten-second mark — they do not wait a day for the first ask.
+ *     contributor.
  *
- * THE "HOW DO YOU FEEL" CARD  (three escalating asks, then quiet)
- *   1. ten seconds after a successful sign-up,
- *   2. after thirty minutes of real use,
- *   3. six hours after the previous answer, or on the next day they return —
- *      where the question changes to "how was your last bet?" if they have
- *      generated a code before, and to "we noticed you haven't generated a code
- *      or made your own prediction yet" if they never have.
- *   Once they answer it (consent), nothing is asked again for three days.
+ * THE "HOW DO YOU FEEL" CARD  (see `popup-schedule.ts` for the whole calendar)
+ *   1. thirty minutes of real use — not on the way in,
+ *   2. the next visit, ten seconds in: "how was your last prediction and bet?",
+ *   3. three days of quiet, then "how is Sportykit treating you?",
+ *   4. six days of quiet, then "how was your last prediction and bet?" again,
+ *   5. and it keeps turning, three then six.
  *
  * Only one card is ever offered at a time: the contribution ask wins, because a
  * person who has not contributed is the one the ask exists for.
@@ -47,6 +44,7 @@ export async function ensurePopupSchema() {
       user_id INTEGER PRIMARY KEY,
       signup_at TIMESTAMP NULL,
       last_session_at TIMESTAMP NULL,
+      session_started_at TIMESTAMP NULL,
       contrib_asked_on DATE NULL,
       survey_count INTEGER NOT NULL DEFAULT 0,
       survey_last_at TIMESTAMP NULL,
@@ -55,6 +53,11 @@ export async function ensurePopupSchema() {
       has_bet_code BOOLEAN NOT NULL DEFAULT FALSE,
       updated_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
+  `);
+  // Older databases were created before the second ask needed to know when a
+  // visit began, so the column is added in place rather than assumed.
+  await db.execute(sql`
+    ALTER TABLE scraypr_popup_state ADD COLUMN IF NOT EXISTS session_started_at TIMESTAMP NULL
   `);
   ready = true;
 }
@@ -65,6 +68,7 @@ async function readRow(userId: number) {
     user_id: number;
     signup_at: string | null;
     last_session_at: string | null;
+    session_started_at: string | null;
     contrib_asked_on: string | null;
     survey_count: number;
     survey_last_at: string | null;
@@ -82,6 +86,7 @@ async function readRow(userId: number) {
     user_id: number;
     signup_at: string | null;
     last_session_at: string | null;
+    session_started_at: string | null;
     contrib_asked_on: string | null;
     survey_count: number;
     survey_last_at: string | null;
@@ -122,6 +127,7 @@ export async function popupStateFor(userId: number): Promise<PopupState> {
     isContributor: await isContributor(userId),
     signupAt: row?.signup_at ?? null,
     lastSessionAt: row?.last_session_at ?? null,
+    sessionStartedAt: row?.session_started_at ?? null,
     contribAskedOn: row?.contrib_asked_on ?? null,
     surveyCount: Number(row?.survey_count ?? 0),
     surveyLastAt: row?.survey_last_at ?? null,
@@ -161,7 +167,10 @@ export async function recordPopupEvent(
 
   if (event === "session_start") {
     await db.execute(sql`
-      UPDATE scraypr_popup_state SET last_session_at = NOW(), updated_at = NOW()
+      UPDATE scraypr_popup_state
+      SET last_session_at = NOW(),
+          session_started_at = NOW(),
+          updated_at = NOW()
       WHERE user_id = ${userId}
     `);
   } else if (event === "heartbeat" && seconds > 0) {

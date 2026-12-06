@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
-import { earnPoints, pointsFor, PointAction, POINT_RULES, WELCOME_POINTS } from "@/lib/points";
+import {
+  earnPoints,
+  pointsFor,
+  PointAction,
+  POINT_RULES,
+  REFERRAL_COINS,
+  RETURN_POINTS,
+  WELCOME_COINS,
+  WELCOME_POINTS,
+} from "@/lib/points";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +32,15 @@ export async function GET() {
   }
   try {
     const summary = await pointsFor(session.userId);
-    return NextResponse.json({ status: "ok", ...summary, rules: POINT_RULES, welcomePoints: WELCOME_POINTS });
+    return NextResponse.json({
+      status: "ok",
+      ...summary,
+      rules: POINT_RULES,
+      welcomePoints: WELCOME_POINTS,
+      welcomeCoins: WELCOME_COINS,
+      returnPoints: RETURN_POINTS,
+      referralCoins: REFERRAL_COINS,
+    });
   } catch (error) {
     return NextResponse.json({
       status: "error",

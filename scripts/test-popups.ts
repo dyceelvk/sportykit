@@ -1,126 +1,229 @@
 /**
- * The popup schedule, exercised as a pure function.
+ * The popup calendar, pinned in tests.
  *
- *   npx tsx scripts/test-popups.ts
+ * Every sentence in the brief is an assertion here. If a rule changes, this file
+ * changes with it — that is the point: nobody should be able to move the schedule
+ * without saying so out loud.
  *
- * Every case below is a sentence from the brief, turned into an assertion.
+ *   npm run test:popups
  */
+
 import { decidePopup, type PopupState } from "../src/lib/popup-schedule";
 
-let pass = 0;
-const fails: string[] = [];
+let passed = 0;
+let failed = 0;
 
-const NOW = new Date("2026-12-05T12:00:00.000Z");
-const iso = (d: Date) => d.toISOString();
-const base: PopupState = {
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) {
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } else {
+    failed++;
+    console.log(`  ✗ ${name}`, detail === undefined ? "" : JSON.stringify(detail));
+  }
+}
+
+const base = (over: Partial<PopupState> = {}): PopupState => ({
   isContributor: false,
-  signupAt: iso(new Date("2026-12-05T11:00:00.000Z")),
-  lastSessionAt: iso(NOW),
+  signupAt: "2026-12-01T09:00:00.000Z",
+  lastSessionAt: null,
+  sessionStartedAt: "2026-12-01T09:00:00.000Z",
   contribAskedOn: null,
   surveyCount: 0,
   surveyLastAt: null,
   surveyAnsweredAt: null,
   usageSeconds: 0,
   hasBetCode: false,
-};
-const s = (over: Partial<PopupState>): PopupState => ({ ...base, ...over });
+  ...over,
+});
 
-function check(name: string, got: unknown, want: unknown) {
-  const a = JSON.stringify(got);
-  const b = JSON.stringify(want);
-  if (a === b) pass++;
-  else fails.push(`${name}\n   got  ${a}\n   want ${b}`);
+/**
+ * The survey tests start from a contributor, because the contribution card has
+ * priority by design — a person who has not contributed is the one that card
+ * exists for, and it would otherwise answer every question in this file.
+ */
+const sb = (over: Partial<PopupState> = {}): PopupState => base({ isContributor: true, ...over });
+
+const at = (iso: string) => new Date(iso);
+const MIN = 60;
+
+console.log("\nContribution card");
+{
+  const d = decidePopup(base(), at("2026-12-01T09:00:10Z"), 10);
+  check("first sign-in: asks at ten seconds", d?.kind === "contribution" && d.afterSeconds === 10, d);
+}
+{
+  const d = decidePopup(base({ contribAskedOn: "2026-12-01" }), at("2026-12-01T09:05:00Z"), 300);
+  check("asked today: does not ask again today", d === null, d);
+}
+{
+  const d = decidePopup(base({ contribAskedOn: "2026-12-01" }), at("2026-12-02T08:00:10Z"), 10);
+  check("next day, still not a contributor: asks again", d?.kind === "contribution", d);
+}
+{
+  const d = decidePopup(base({ isContributor: true }), at("2026-12-01T09:00:10Z"), 10);
+  check("already a contributor: never asked", d?.kind !== "contribution", d);
 }
 
-// 1 · a non-contributor is asked for a contribution ten seconds in
-check(
-  "contribution · first ask of the day",
-  decidePopup(s({}), NOW, 10)?.kind,
-  "contribution"
-);
-check(
-  "contribution · ten seconds, not one",
-  decidePopup(s({ contribAskedOn: null }), NOW, 5)?.afterSeconds,
-  10
-);
-// 2 · once a day, not twice
-check(
-  "contribution · already asked today",
-  decidePopup(s({ contribAskedOn: "2026-12-05" }), NOW, 600)?.kind,
-  "survey"
-);
-// 3 · a returning non-contributor inside 24h still gets the ask, on the same mark
-check(
-  "contribution · returning within 24h",
-  decidePopup(s({ lastSessionAt: iso(new Date("2026-12-04T20:00:00.000Z")), contribAskedOn: null }), NOW, 10)?.kind,
-  "contribution"
-);
-// 4 · a contributor is never asked for money
-check(
-  "contribution · contributor is not asked",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyLastAt: iso(new Date("2026-12-01T00:00:00.000Z")) }), NOW, 10)?.kind,
-  "survey"
-);
-check(
-  "contribution · contributor who just answered gets nothing",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyLastAt: iso(new Date("2026-12-04T12:00:00.000Z")), surveyAnsweredAt: iso(new Date("2026-12-04T12:00:00.000Z")) }), NOW, 10),
-  null
-);
-// 5 · the three escalating asks
-check(
-  "survey · right after signup",
-  decidePopup(s({ isContributor: true }), NOW, 10)?.variant,
-  "signup"
-);
-check(
-  "survey · not at thirty minutes of use yet",
-  decidePopup(s({ isContributor: true, surveyCount: 1, surveyLastAt: iso(new Date("2026-12-05T11:00:00.000Z")), usageSeconds: 1200 }), NOW, 60),
-  null
-);
-check(
-  "survey · after thirty minutes of use",
-  decidePopup(s({ isContributor: true, surveyCount: 1, surveyLastAt: iso(new Date("2026-12-05T11:00:00.000Z")), usageSeconds: 1800 }), NOW, 60)?.variant,
-  "usage"
-);
-check(
-  "survey · six hours after the last, same day",
-  decidePopup(s({ isContributor: true, surveyCount: 2, surveyLastAt: iso(new Date("2026-12-05T05:00:00.000Z")), usageSeconds: 3600 }), NOW, 60)?.variant,
-  "usage"
-);
-check(
-  "survey · too soon after the second ask",
-  decidePopup(s({ isContributor: true, surveyCount: 2, surveyLastAt: iso(new Date("2026-12-05T10:00:00.000Z")) }), NOW, 60),
-  null
-);
-// 6 · next day, the question changes
-check(
-  "survey · next day, with a code in their history",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyLastAt: iso(new Date("2026-12-04T09:00:00.000Z")), hasBetCode: true }), NOW, 30)?.variant,
-  "last_bet"
-);
-check(
-  "survey · next day, never generated a code",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyLastAt: iso(new Date("2026-12-04T09:00:00.000Z")), hasBetCode: false }), NOW, 30)?.variant,
-  "no_bet"
-);
-// 7 · consent buys three days of quiet
-check(
-  "survey · consent silences it for three days",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyAnsweredAt: iso(new Date("2026-12-03T12:00:00.000Z")) }), NOW, 600),
-  null
-);
-check(
-  "survey · and comes back after three days",
-  decidePopup(s({ isContributor: true, surveyCount: 3, surveyAnsweredAt: iso(new Date("2026-12-01T12:00:00.000Z")), surveyLastAt: iso(new Date("2026-12-01T12:00:00.000Z")) }), NOW, 30)?.kind,
-  "survey"
-);
-// 8 · a contributor who has never been asked still gets the first ask
-check(
-  "survey · contributor, first ever ask",
-  decidePopup(s({ isContributor: true, contribAskedOn: "2026-12-05" }), NOW, 10)?.variant,
-  "signup"
-);
+console.log("\nThe first feel-ask belongs to thirty minutes of use");
+{
+  const d = decidePopup(sb(), at("2026-12-01T09:00:10Z"), 10);
+  check("ten seconds after sign-up: no feel-ask", d?.kind !== "survey", d);
+}
+{
+  const d = decidePopup(sb({ usageSeconds: 29 * MIN }), at("2026-12-01T09:31:00Z"), 1800);
+  check("twenty-nine minutes in: still nothing", d?.kind !== "survey", d);
+}
+{
+  const d = decidePopup(sb({ usageSeconds: 30 * MIN }), at("2026-12-01T09:31:00Z"), 1800);
+  check(
+    "thirty minutes in: asks how it is treating them",
+    d?.kind === "survey" && d.variant === "usage",
+    d
+  );
+}
 
-console.log(`popup schedule: ${pass} passed, ${fails.length} failed`);
-for (const f of fails) console.log("  ✗ " + f);
-process.exit(fails.length ? 1 : 0);
+console.log("\nSecond ask: the next visit, ten seconds in");
+{
+  const answered = {
+    surveyCount: 1,
+    surveyAnsweredAt: "2026-12-01T10:00:00Z",
+    surveyLastAt: "2026-12-01T10:00:00Z",
+    usageSeconds: 40 * MIN,
+    hasBetCode: true,
+  };
+  const sameSession = decidePopup(
+    sb({ ...answered, sessionStartedAt: "2026-12-01T09:00:00Z" }),
+    at("2026-12-01T10:30:00Z"),
+    5400
+  );
+  check("same session: does not ask", sameSession === null, sameSession);
+
+  const nextVisit = decidePopup(
+    sb({ ...answered, sessionStartedAt: "2026-12-01T19:00:00Z" }),
+    at("2026-12-01T19:00:10Z"),
+    10
+  );
+  check(
+    "next visit with a bet behind them: 'how was your last prediction and bet?'",
+    nextVisit?.variant === "last_bet",
+    nextVisit
+  );
+
+  const neverBuilt = decidePopup(
+    sb({ ...answered, hasBetCode: false, sessionStartedAt: "2026-12-01T19:00:00Z" }),
+    at("2026-12-01T19:00:10Z"),
+    10
+  );
+  check(
+    "next visit with no bet ever: the card says so",
+    neverBuilt?.variant === "no_bet",
+    neverBuilt
+  );
+}
+
+console.log("\nThen three days, then six, then three again");
+{
+  const afterLastBet = {
+    surveyCount: 2, // usage, last bet — both answered
+    surveyAnsweredAt: "2026-12-01T19:05:00Z",
+    surveyLastAt: "2026-12-01T19:00:00Z",
+    usageSeconds: 40 * MIN,
+    hasBetCode: true,
+  };
+  const day2 = decidePopup(
+    sb({ ...afterLastBet, sessionStartedAt: "2026-12-02T09:00:00Z" }),
+    at("2026-12-02T09:00:10Z"),
+    10
+  );
+  check("one day later: silent", day2 === null, day2);
+
+  const day4 = decidePopup(
+    sb({ ...afterLastBet, sessionStartedAt: "2026-12-05T09:00:00Z" }),
+    at("2026-12-05T09:00:10Z"),
+    10
+  );
+  check(
+    "three days later: 'how is Sportykit treating you?'",
+    day4?.variant === "treating",
+    day4
+  );
+
+  const afterTreating = {
+    ...afterLastBet,
+    surveyCount: 3, // usage, last bet, treating — answered on day five
+    surveyAnsweredAt: "2026-12-05T09:05:00Z",
+  };
+  const day7 = decidePopup(
+    sb({ ...afterTreating, sessionStartedAt: "2026-12-07T09:00:00Z" }),
+    at("2026-12-07T09:00:10Z"),
+    10
+  );
+  check("three days after that: still silent (the gap is six)", day7 === null, day7);
+
+  const day10 = decidePopup(
+    sb({ ...afterTreating, sessionStartedAt: "2026-12-12T09:00:00Z" }),
+    at("2026-12-12T09:00:10Z"),
+    10
+  );
+  check(
+    "six days after that: 'how was your last prediction and bet?'",
+    day10?.variant === "last_bet",
+    day10
+  );
+
+  const afterSecondBet = {
+    ...afterTreating,
+    surveyCount: 4,
+    surveyAnsweredAt: "2026-12-12T09:05:00Z",
+  };
+  const day13 = decidePopup(
+    sb({ ...afterSecondBet, sessionStartedAt: "2026-12-16T09:00:00Z" }),
+    at("2026-12-16T09:00:10Z"),
+    10
+  );
+  check("and then it turns back to three days: treating you", day13?.variant === "treating", day13);
+}
+
+console.log("\nEdges");
+{
+  const d = decidePopup(
+    sb({
+      surveyCount: 2,
+      surveyAnsweredAt: "2026-12-01T19:05:00Z",
+      sessionStartedAt: "2026-12-10T09:00:00Z",
+      usageSeconds: 90 * MIN,
+      contribAskedOn: "2026-12-10",
+    }),
+    at("2026-12-10T09:00:05Z"),
+    5
+  );
+  // The decision carries its own gate: the caller only shows it once the session
+  // has been open that long. That keeps "ten seconds" in one place.
+  check("the card carries its ten-second gate", d?.kind === "survey" && d.afterSeconds === 10, d);
+}
+{
+  const d = decidePopup(
+    sb({
+      surveyCount: 2,
+      surveyAnsweredAt: "2026-12-01T19:05:00Z",
+      surveyLastAt: "2026-12-01T19:00:00Z",
+      sessionStartedAt: "2026-12-10T09:00:00Z",
+      hasBetCode: true,
+    }),
+    at("2026-12-10T09:00:10Z"),
+    10
+  );
+  check("ten seconds into the visit: the card", d?.kind === "survey" && d.afterSeconds === 10, d);
+}
+{
+  const d = decidePopup(
+    sb({ surveyCount: 1, surveyAnsweredAt: null, usageSeconds: 90 * MIN }),
+    at("2026-12-02T09:00:10Z"),
+    10
+  );
+  check("dismissed without answering: no next ask", d?.kind !== "survey", d);
+}
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+if (failed) process.exit(1);

@@ -33,6 +33,7 @@ import {
   Coins,
   Radio,
   Send,
+  Gift,
 } from "lucide-react";
 import { SportykitLogo } from "./SportykitGraphics";
 import { TeamLogo } from "./TeamLogo";
@@ -416,7 +417,7 @@ export function AccountView({
                     {pointsState?.returnedToday ? "paid today" : "once a day"}
                   </span>
                   <span className={`font-bold ${pointsState?.returnedToday ? "text-slate-500" : "text-emerald-400"}`}>
-                    +50 PTS
+                    +{pointsState?.returnPoints ?? 100} PTS
                   </span>
                 </span>
               </div>
@@ -439,6 +440,9 @@ export function AccountView({
                 <p className="text-[11px] text-slate-400">Loading your tasks…</p>
               )}
             </div>
+
+            {/* INVITE A FRIEND — a link that pays, and says so plainly */}
+            <InviteCard referralCoins={pointsState?.referralCoins ?? 2000} />
 
                         {/* History straight from the ledger */}
             <div className="scraypr-glass-card rounded-3xl p-5 space-y-2">
@@ -1258,6 +1262,128 @@ export function SettingsView({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Your invite link.
+ *
+ * The code lives on the server, so this only ever displays what it is given: a
+ * link, how many friends joined on it, and what that has earned. Copying is done
+ * with the clipboard API and falls back to selecting the text.
+ */
+function InviteCard({ referralCoins }: { referralCoins: number }) {
+  const [invite, setInvite] = React.useState<{
+    url: string;
+    code: string;
+    joined: number;
+    coinsEarned: number;
+    coinsPerFriend: number;
+  } | null>(null);
+  const [copied, setCopied] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch("/api/invite", { cache: "no-store" });
+        const data = (await res.json()) as Record<string, unknown>;
+        if (!alive) return;
+        if (data.status !== "ok") {
+          setError(String(data.message ?? "Could not load your invite link."));
+          return;
+        }
+        setInvite({
+          url: String(data.url ?? ""),
+          code: String(data.code ?? ""),
+          joined: Number(data.joined ?? 0),
+          coinsEarned: Number(data.coinsEarned ?? 0),
+          coinsPerFriend: Number(data.coinsPerFriend ?? referralCoins),
+        });
+      } catch {
+        if (alive) setError("Could not load your invite link.");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [referralCoins]);
+
+  const copy = async () => {
+    if (!invite?.url) return;
+    try {
+      await navigator.clipboard.writeText(invite.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Copy the link from the box below.");
+    }
+  };
+
+  const share = async () => {
+    if (!invite?.url) return;
+    const text = `Join me on Sportykit — sign up with my link and we both get coins. ${invite.url}`;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({ title: "Sportykit", text, url: invite.url });
+        return;
+      } catch {
+        /* they closed the sheet — the link is still below */
+      }
+    }
+    void copy();
+  };
+
+  return (
+    <div className="scraypr-glass-card rounded-3xl p-5 space-y-3">
+      <div className="flex items-center gap-2">
+        <Gift className="h-4 w-4 text-[var(--sf-accent)]" />
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          Invite a friend
+        </h3>
+      </div>
+      <p className="text-[11.5px] leading-relaxed text-slate-400">
+        Send your link. When a friend signs up on it you earn{" "}
+        <span className="font-bold text-emerald-300">
+          {(invite?.coinsPerFriend ?? referralCoins).toLocaleString()} coins
+        </span>
+        , and they start with 100. Keep your points and use them on bets.
+      </p>
+
+      {error && <p className="text-[11px] text-rose-300">{error}</p>}
+
+      <div className="flex items-center gap-2">
+        <input
+          readOnly
+          value={invite?.url ?? "Building your link…"}
+          onFocus={(e) => e.currentTarget.select()}
+          className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/25 px-3 py-2 text-[11.5px] text-slate-200"
+        />
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="shrink-0 rounded-xl bg-[var(--sf-accent)] px-3 py-2 text-[11.5px] font-bold text-[var(--sf-ink)] cursor-pointer"
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <button
+          type="button"
+          onClick={() => void share()}
+          className="font-bold text-cyan-300 cursor-pointer"
+        >
+          Share on WhatsApp
+        </button>
+        <span className="text-slate-400">
+          {invite
+            ? `${invite.joined} joined · ${invite.coinsEarned.toLocaleString()} coins earned`
+            : "—"}
+        </span>
+      </div>
     </div>
   );
 }
