@@ -18,13 +18,57 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [email, setEmail] = useState("");
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const access = params.get("access_token");
-    if (access) setToken(access);
-    else setError("This link is missing its token. Open the newest recovery email, or request another.");
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const query = new URLSearchParams(window.location.search);
+
+    // Supabase reports a used, expired or wrong-domain link in the fragment. Say
+    // that plainly instead of showing a form that could never work.
+    const hashError = hash.get("error_description") || hash.get("error");
+    const queryError = query.get("error_description") || query.get("error");
+    if (hashError || queryError) {
+      setError(
+        "That link has already been used, has expired, or was opened on the wrong address. Put your email in below and I will send a fresh one."
+      );
+      return;
+    }
+
+    const access = hash.get("access_token");
+    if (access) {
+      setToken(access);
+      return;
+    }
+    setError(
+      "This link is missing its token — it was probably already used once. Put your email in below and I will send a fresh one."
+    );
   }, []);
+
+  /**
+   * Ask for a new mail without leaving the page. The old link is dead the moment
+   * a new one is issued, so the newest mail is the only one worth opening.
+   */
+  async function resend() {
+    setResending(true);
+    setResent(false);
+    try {
+      const res = await fetch("/api/scraypr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "request_reset", email }),
+      });
+      const data = (await res.json()) as { status?: string };
+      if (data.status === "ok") setResent(true);
+      else setError("We could not send that. Try again in a minute.");
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setResending(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -91,6 +135,31 @@ export default function ResetPasswordPage() {
               className="w-full px-3.5 py-3 rounded-xl scraypr-input text-sm text-white placeholder:text-slate-400 focus:outline-none"
             />
             {error && <p className="text-xs text-rose-300">{error}</p>}
+            {!token && (
+              <div className="space-y-2 rounded-2xl border border-white/10 bg-black/20 p-3">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Your email address"
+                  className="w-full px-3 py-2.5 rounded-xl scraypr-input text-xs text-white placeholder:text-slate-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void resend()}
+                  disabled={resending || !email.includes("@")}
+                  className="w-full py-2.5 rounded-xl text-xs font-bold text-white border border-cyan-400/40 bg-cyan-400/10 disabled:opacity-50 cursor-pointer"
+                >
+                  {resending ? "Sending…" : "Send me a fresh link"}
+                </button>
+                {resent && (
+                  <p className="text-[11px] text-emerald-300">
+                    If that address has an account, a new link is on its way. The newest mail wins — the
+                    older one will not work.
+                  </p>
+                )}
+              </div>
+            )}
             <button
               type="submit"
               disabled={loading || !token}

@@ -728,7 +728,14 @@ export async function POST(req: NextRequest) {
       // One answer, whatever happened behind it: whether an address has an
       // account is not something this form gets to reveal. The real cause goes
       // to the log, where it helps us and nobody else.
-      const redirectTo = `${req.nextUrl.origin}/reset-password`;
+      // The mail must point at the app's real address. A request can arrive on a
+      // preview host or an old alias, and Supabase only honours a redirect it has
+      // been told about — so a fallback to the wrong domain is how a reset mail
+      // ends up on somebody else's site.
+      const origin =
+        process.env.PUBLIC_SITE_URL?.replace(/\/$/, "") ||
+        (req.nextUrl.hostname.endsWith(".vercel.app") ? req.nextUrl.origin : "https://sportykit.vercel.app");
+      const redirectTo = `${origin}/reset-password`;
       const link = await createRecoveryLink(cleanEmail, redirectTo);
       if (!link.ok) {
         console.error("recovery link failed:", link.error);
