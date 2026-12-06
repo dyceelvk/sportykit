@@ -207,28 +207,13 @@ export async function createRecoveryLink(
   return { ok: true, link };
 }
 
-/** Send a password-recovery mail. Returns whether the mail service accepted it. */
-export async function sendRecoveryEmail(
-  email: string,
-  redirectTo?: string
-): Promise<{ sent: boolean; message: string }> {
-  if (!authConfigured()) {
-    return { sent: false, message: "Password recovery is not configured on this deployment." };
-  }
-  const res = await call("/recover", {
-    method: "POST",
-    key: ANON_KEY,
-    body: JSON.stringify(redirectTo ? { email, gotrue_meta_security: {}, redirect_to: redirectTo } : { email }),
-  });
-  if (!res.ok) {
-    const text = reasonOf(res.body);
-    const rateLimited = res.status === 429 || text.toLowerCase().includes("rate");
-    return {
-      sent: false,
-      message: rateLimited
-        ? "Too many recovery emails were requested. Please try again later."
-        : "We could not send that recovery email. Contact support@rielincos.com and we will help you in.",
-    };
-  }
-  return { sent: true, message: "If that email has an account, a recovery link is on its way." };
-}
+/**
+ * Password-recovery mail is NOT sent from here any more, and must not be.
+ *
+ * There used to be a `sendRecoveryEmail` below this line whose `redirect_to` was
+ * optional. The Supabase project is shared with Kwovit, so an omitted redirect
+ * does not mean "this site" — it means "whatever the project's default is", which
+ * is Kwovit's home page. That is exactly how a Sportykit link ends up opening
+ * another product. Sportykit now always calls `createRecoveryLink` with its own
+ * redirect, which is generated and mailed here under our own sender.
+ */
