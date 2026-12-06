@@ -31,6 +31,9 @@ export function SurveyPopup({
   open,
   seconds,
   artwork,
+  title,
+  body,
+  onAnswered,
   onClose,
 }: {
   open: boolean;
@@ -38,6 +41,11 @@ export function SurveyPopup({
   seconds: number;
   /** The mark, so the card is ours and not a generic form. */
   artwork?: React.ReactNode;
+  /** The words this particular ask carries — the server decides which one. */
+  title?: string;
+  body?: string;
+  /** Called when they actually answer: that is consent, and the schedule rests. */
+  onAnswered?: () => void;
   onClose: () => void;
 }) {
   const [reaction, setReaction] = useState<string | null>(null);
@@ -57,6 +65,7 @@ export function SurveyPopup({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seconds, reaction, message: message.trim() || null }),
       });
+      onAnswered?.();
       setDone(true);
       setTimeout(onClose, 1400);
     } catch {
@@ -91,11 +100,10 @@ export function SurveyPopup({
 
         <div className="px-5 pb-1">
           <h2 id="survey-title" className="mt-2 text-[18px] font-extrabold leading-tight text-[var(--sf-ink)]">
-            Hello — how is Sportykit treating you?
+            {title ?? "Hello — how is Sportykit treating you?"}
           </h2>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--sf-quiet)]">
-            You have been here about {formatSeconds(seconds)}. We would like to know how you are finding it — tap a face,
-            and tell us anything else in the box.
+            {body ?? `You have been here about ${formatSeconds(seconds)}. We would like to know how you are finding it — tap a face, and tell us anything else in the box.`}
           </p>
 
           <div className="mt-3.5 grid grid-cols-5 gap-1">

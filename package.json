@@ -7,7 +7,8 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:football": "npx --yes tsx scripts/test-football.ts"
+    "test:football": "npx --yes tsx scripts/test-football.ts",
+    "test:popups": "npx --yes tsx scripts/test-popups.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1182.0",

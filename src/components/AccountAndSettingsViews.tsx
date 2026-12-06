@@ -377,11 +377,12 @@ export function AccountView({
                 <span className="ml-1.5 text-base font-bold text-amber-200/70">PTS</span>
               </div>
               <p className="mt-2 text-xs text-slate-300">
-                Worth{" "}
+                = {" "}
                 <span className="font-bold text-emerald-300">
-                  ₦{livePoints.toLocaleString()}
+                  {(pointsState?.coins ?? Math.floor(livePoints / 100)).toLocaleString()} coins
                 </span>{" "}
-                at payout · 1 point = ₦1
+                (₦{(pointsState?.naira ?? livePoints / 10000).toFixed(2)}) · 100 points = 1 coin,
+                100 coins = ₦1
               </p>
               {pointsState?.rankLabel && (
                 <p className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-400/15 text-[11px] font-bold text-amber-200">
@@ -394,38 +395,52 @@ export function AccountView({
               )}
             </div>
 
-            {/* Earn more — every row is a real, server-enforced action */}
+            {/* The task list — each pays once, then never again */}
             <div className="scraypr-glass-card rounded-3xl p-5 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                Ways to earn points today
-              </h3>
-              {(pointsState?.todayActions ?? []).map((a) => {
-                const done = a.count >= a.cap;
-                return (
-                  <div
-                    key={a.action}
-                    className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-white/[0.07] last:border-0"
-                  >
-                    <span className="text-slate-200">{a.label}</span>
-                    <span className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] text-slate-500">
-                        {Math.min(a.count, a.cap)}/{a.cap}
-                      </span>
-                      <span
-                        className={`font-bold ${done ? "text-slate-500" : "text-emerald-400"}`}
-                      >
-                        +{a.points} PTS
-                      </span>
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Tasks that pay
+                </h3>
+                <span className="text-[10px] text-slate-500">
+                  {pointsState ? `${pointsState.tasksDone}/${pointsState.tasksTotal} done` : ""}
+                </span>
+              </div>
+              <p className="text-[10.5px] leading-relaxed text-slate-400">
+                Each task pays once, the first time you truly finish it. Predicting and
+                analysing pay nothing. Coming back pays every day.
+              </p>
+              <div className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-white/[0.07]">
+                <span className="text-slate-200">Back again today</span>
+                <span className="flex items-center gap-2 shrink-0">
+                  <span className="text-[10px] text-slate-500">
+                    {pointsState?.returnedToday ? "paid today" : "once a day"}
+                  </span>
+                  <span className={`font-bold ${pointsState?.returnedToday ? "text-slate-500" : "text-emerald-400"}`}>
+                    +50 PTS
+                  </span>
+                </span>
+              </div>
+              {(pointsState?.tasks ?? []).map((a) => (
+                <div
+                  key={a.action}
+                  className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-white/[0.07] last:border-0"
+                  title={a.hint}
+                >
+                  <span className={a.done ? "text-slate-500" : "text-slate-200"}>{a.label}</span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className="text-[10px] text-slate-500">{a.done ? "paid" : "not yet"}</span>
+                    <span className={`font-bold ${a.done ? "text-slate-500" : "text-emerald-400"}`}>
+                      +{a.points} PTS
                     </span>
-                  </div>
-                );
-              })}
+                  </span>
+                </div>
+              ))}
               {!pointsState && (
-                <p className="text-[11px] text-slate-400">Loading your earn rates…</p>
+                <p className="text-[11px] text-slate-400">Loading your tasks…</p>
               )}
             </div>
 
-            {/* History straight from the ledger */}
+                        {/* History straight from the ledger */}
             <div className="scraypr-glass-card rounded-3xl p-5 space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">

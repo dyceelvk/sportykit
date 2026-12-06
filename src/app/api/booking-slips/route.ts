@@ -13,6 +13,7 @@ import {
 import { SelectionMarketId, round } from "@/lib/booking-slip";
 import { integrationStatus } from "@/lib/bookmakers";
 import { getSession } from "@/lib/session";
+import { earnPoints } from "@/lib/points";
 import {
   createBooking,
   getBooking,
@@ -196,6 +197,18 @@ export async function POST(req: NextRequest) {
 
       try {
         const booking = await createBooking(legs);
+
+        /**
+         * A real code was generated, so the task pays — once, ever, and only
+         * for a code the bookmaker actually issued. This is a task, not a tap.
+         */
+        try {
+          const session = await getSession();
+          if (session) await earnPoints(session.userId, "booking_code_made");
+        } catch {
+          /* points never block a code */
+        }
+
         return NextResponse.json({
           status: "ok",
           bookmaker: "SportyBet",

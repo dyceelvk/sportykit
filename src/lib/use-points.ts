@@ -16,18 +16,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface PointsState {
   points: number;
-  lifetime: number;
+  /** Whole coins: 100 points = 1 coin. */
+  coins: number;
+  /** Coins as naira: 100 coins = ₦1. */
   naira: number;
+  lifetime: number;
   rankLabel: string;
   nextRank: { label: string; at: number; remaining: number } | null;
   todayEarned: number;
-  todayActions: {
-    action: string;
-    label: string;
-    points: number;
-    count: number;
-    cap: number;
-  }[];
+  returnedToday: boolean;
+  /** The eight one-time tasks and whether each has paid. */
+  tasks: { action: string; label: string; points: number; done: boolean; hint: string }[];
+  tasksDone: number;
+  tasksTotal: number;
+  rates: { pointsPerCoin: number; coinsPerNaira: number; pointsPerNaira: number };
   history: { id: number; action: string; note: string; points: number; at: string }[];
 }
 
@@ -99,7 +101,10 @@ export function usePoints(opts: { initial?: PointsState | null; userId?: number 
           const toast: AwardToast = {
             id: ++toastSeq,
             points: data.awarded,
-            label: label ?? data.summary?.todayActions?.find((a) => a.action === action)?.label ?? "Points earned",
+            label:
+              label ??
+              data.summary?.tasks?.find((a) => a.action === action)?.label ??
+              "Points earned",
           };
           setToasts((t) => [...t.slice(-2), toast]);
           window.setTimeout(() => {

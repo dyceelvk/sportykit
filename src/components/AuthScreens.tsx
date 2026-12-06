@@ -361,6 +361,23 @@ export function SignUpScreen({
           >
             {loading ? "Creating Account..." : captchaPending ? "Verify you are human to continue" : "Sign Up"}
           </button>
+
+          {/* Consent, in the words a person can actually read before tapping. */}
+          <p className="pt-1 text-center text-[11px] leading-relaxed text-slate-400">
+            By pressing Sign Up you accept our{" "}
+            <a href="/terms" target="_blank" rel="noreferrer" className="font-semibold text-purple-300 underline underline-offset-2">
+              Terms of Service
+            </a>{" "}
+            and our{" "}
+            <a href="/privacy" target="_blank" rel="noreferrer" className="font-semibold text-purple-300 underline underline-offset-2">
+              Privacy Policy
+            </a>
+            .{" "}
+            <a href="https://rielincos.com/about" target="_blank" rel="noreferrer" className="font-semibold text-cyan-300 underline underline-offset-2">
+              Read about RielOS
+            </a>
+            , the console behind Sportykit.
+          </p>
         </form>
 
       </div>

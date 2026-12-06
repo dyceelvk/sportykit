@@ -36,6 +36,10 @@ type Pick = {
   why: string;
   notes: string[];
   formation: string | null;
+  /** True when the price came from a bookmaker; false when our model priced it. */
+  priced: boolean;
+  /** Where the price came from, in the player's words. */
+  priceNote: string;
 };
 
 export async function POST(req: NextRequest) {
@@ -71,16 +75,33 @@ export async function POST(req: NextRequest) {
         );
 
         if (upcoming.length === 0) {
-          send({ t: "error", message: "Nothing bookable in the next three days — the board is quiet." });
+          send({
+            t: "error",
+            message:
+              "Nothing in the next three days has a team sheet or a form line we can read yet. The board fills up through the day — try again later.",
+          });
           controller.close();
           return;
         }
 
         // ------------------------------------------------------------ shortlist
-        stage("shortlist", "Pricing every market the board offers", "run");
+        /**
+         * Do we have bookmaker prices at all this minute? SportyBet rate-limits,
+         * and when it does the whole board arrives unpriced. That is not a
+         * reason to refuse to think: the model prices the picks itself and says
+         * so on the card.
+         */
+        const pricedFixtures = upcoming.filter((f: Fixture) => !!f.prices).length;
+        const marketPricesAvailable = pricedFixtures > 0;
+
+        stage(
+          "shortlist",
+          marketPricesAvailable ? "Pricing every market the board offers" : "Pricing every market from our own model",
+          "run"
+        );
         const candidates = upcoming
           .map((fixture) => {
-            const choice = bestMarketFor(fixture);
+            const choice = bestMarketFor(fixture, { allowUnpriced: true });
             return choice ? { fixture, choice } : null;
           })
           .filter((c): c is { fixture: Fixture; choice: NonNullable<ReturnType<typeof bestMarketFor>> } => c !== null)
@@ -98,9 +119,11 @@ export async function POST(req: NextRequest) {
         }
         stage(
           "shortlist",
-          "Pricing every market the board offers",
+          marketPricesAvailable ? "Pricing every market the board offers" : "Pricing every market from our own model",
           "done",
-          `${candidates.length} priced · ${shortlist.length} worth a closer look`
+          marketPricesAvailable
+            ? `${candidates.length} priced · ${shortlist.length} worth a closer look`
+            : `${candidates.length} rated by our model · ${shortlist.length} worth a closer look · no bookmaker prices on the board right now`
         );
 
         // ------------------------------------------------------------- research
@@ -146,6 +169,10 @@ export async function POST(req: NextRequest) {
             formation: signals.lineups?.homeFormation
               ? `${signals.lineups.homeFormation} v ${signals.lineups.awayFormation ?? "—"}`
               : null,
+            priced: choice.priced,
+            priceNote: choice.priced
+              ? "Bookmaker price"
+              : "Our model price — no bookmaker price on the board",
           });
 
           send({ t: "pick", pick: picks[picks.length - 1] });
@@ -194,7 +221,16 @@ export async function POST(req: NextRequest) {
         });
         controller.close();
       } catch (error) {
-        send({ t: "error", message: (error as Error)?.message ?? "The research pass failed." });
+        /**
+         * Upstream limiter messages are ours to carry, not the player's to read.
+         * "SportyBet asked us to slow down" is an operations note; what a user
+         * needs to know is whether the picks they are looking at are ours.
+         */
+        const raw = (error as Error)?.message ?? "";
+        const friendly = /slow down|rate limit|429/i.test(raw)
+          ? "Our market feed is resting for a moment — the picks you just saw were priced by our own model. Price cross-checks return in a minute."
+          : raw || "The research pass failed.";
+        send({ t: "error", message: friendly });
         controller.close();
       }
     },

@@ -39,9 +39,18 @@ const SCREENS_THAT_SCROLL_THEMSELVES = new Set(["chat", "messages", "explore", "
  *   · the support / contribution ask — two minutes in, unless they already gave.
  * Both count real seconds in the session, not wall-clock since sign-up: a page
  * left open in a background tab should not trigger either. */
-const SURVEY_AFTER_SECONDS = 60;
-const SUPPORT_ASK_AFTER_SECONDS = 120;
-const REMINDER_KEY = "sportykit.supportReminder.v1";
+/**
+ * The popup schedule lives on the server (`/api/popups`, `lib/popups.ts`): ten
+ * seconds after sign-in for the contribution card, and the three escalating
+ * "how do you feel" asks. These are the only numbers the client owns — how often
+ * to ask the server, and how long an hour is.
+ */
+const POPUP_FIRST_ASK_MS = 10_500;
+const POPUP_POLL_MS = 60_000;
+const HOUR_SECONDS = 3600;
+const KWOV_SECONDS = 1800;
+const LIVE_WATCH_SECONDS = 60;
+const CHAT_SECONDS = 120;
 import { track, useTracking } from "@/lib/use-tracking";
 import {
   ScreenId,
@@ -241,15 +250,38 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
   const [surveyOpen, setSurveyOpen] = useState(false);
   /** Seconds in this session — a ref, because a re-render every second is rude. */
   const secondsInApp = useRef(0);
+  /** An open chat: the task pays when it is closed, not when it is opened. */
+  const chatSession = useRef<{ id: string; at: number } | null>(null);
+  /** When the current live-match analysis started playing, in ms. */
+  const liveSince = useRef<number | null>(null);
+  /** Seconds spent reading Kwov this session. */
+  const kwovSeconds = useRef(0);
+  /** The clock runs before `usePoints` is declared, so it reaches the award
+   *  function through a ref instead of a dependency cycle. */
+  const awardPointsRef = useRef<((action: string, label?: string) => Promise<unknown>) | null>(null);
+  const hourPaid = useRef(false);
+  const livePaid = useRef(false);
+  const kwovPaid = useRef(false);
 
   // One clock for the session: the survey asks after a little while, never straight away.
   useEffect(() => {
     if (authState !== "signed_in") return;
     const id = setInterval(() => {
       secondsInApp.current += 5;
+      if (activeScreen === "explore") kwovSeconds.current += 5;
+      // An hour of real use pays once.
+      if (!hourPaid.current && secondsInApp.current >= HOUR_SECONDS) {
+        hourPaid.current = true;
+        void awardPointsRef.current?.("hour_in_app", "An hour in Sportykit");
+      }
+      // Half an hour of reading in Kwov pays once.
+      if (!kwovPaid.current && kwovSeconds.current >= KWOV_SECONDS) {
+        kwovPaid.current = true;
+        void awardPointsRef.current?.("kwov_30min", "Half an hour in Kwov");
+      }
     }, 5000);
     return () => clearInterval(id);
-  }, [authState]);
+  }, [authState, activeScreen]);
 
   /**
    * Contribution state, and the two cards that depend on it:
@@ -285,47 +317,63 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
     };
   }, [authState]);
 
-  useEffect(() => {
-    if (authState !== "signed_in") return;
-    const id = setInterval(() => {
-      if (!contributionKnown || isContributor) return;
-      if (secondsInApp.current < SUPPORT_ASK_AFTER_SECONDS) return;
-      // Never stack two cards on top of each other.
-      if (surveyOpen || supportOpen || thanksOpen) return;
-      // Once shown, it stays quiet for a week before asking again.
-      let lastShown = 0;
-      try {
-        lastShown = Number(localStorage.getItem(REMINDER_KEY) ?? 0) || 0;
-      } catch {
-        /* private mode */
-      }
-      if (Date.now() - lastShown < 7 * 24 * 60 * 60 * 1000) return;
-      try {
-        localStorage.setItem(REMINDER_KEY, String(Date.now()));
-      } catch {
-        /* nothing to remember it with */
-      }
-      setSupportOpen(true);
-    }, 5000);
-    return () => clearInterval(id);
-  }, [authState, contributionKnown, isContributor, surveyOpen, supportOpen, thanksOpen]);
+  /**
+   * The scheduler. Ask the server what this person is due ten seconds into the
+   * session, then once a minute; the answer names one card, or none. A heartbeat
+   * carries the seconds of real use the server needs for the "after thirty
+   * minutes" ask.
+   */
+  const [askedPopup, setAskedPopup] = useState<{
+    kind: "contribution" | "survey";
+    variant?: string;
+    title?: string;
+    body?: string;
+  } | null>(null);
 
-  // The survey arrives once the session has some substance to it, and never on
-  // top of another card.
   useEffect(() => {
     if (authState !== "signed_in") return;
-    const id = setInterval(() => {
-      if (secondsInApp.current < SURVEY_AFTER_SECONDS) return;
+    let cancelled = false;
+
+    const post = (body: Record<string, unknown>) =>
+      fetch("/api/popups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, seconds: Math.round(secondsInApp.current) }),
+      }).catch(() => {});
+
+    void post({ event: "session_start" });
+
+    const ask = async () => {
+      if (cancelled) return;
       if (surveyOpen || supportOpen || thanksOpen) return;
       try {
-        if (sessionStorage.getItem("sportykit.surveyAsked.v1") === "1") return;
-        sessionStorage.setItem("sportykit.surveyAsked.v1", "1");
+        const res = await fetch(`/api/popups?seconds=${Math.round(secondsInApp.current)}`, {
+          cache: "no-store",
+        });
+        const data = (await res.json()) as {
+          status: string;
+          popup: { kind: "contribution" | "survey"; variant?: string; title?: string; body?: string } | null;
+        };
+        if (cancelled || data.status !== "ok" || !data.popup) return;
+        setAskedPopup(data.popup);
+        if (data.popup.kind === "contribution") setSupportOpen(true);
+        else setSurveyOpen(true);
+        void post({ event: "shown", kind: data.popup.kind });
       } catch {
-        /* private mode */
+        /* a popup is never worth an error on screen */
       }
-      setSurveyOpen(true);
-    }, 10000);
-    return () => clearInterval(id);
+    };
+
+    const first = setTimeout(() => void ask(), POPUP_FIRST_ASK_MS);
+    const poll = setInterval(() => void ask(), POPUP_POLL_MS);
+    const beat = setInterval(() => void post({ event: "heartbeat", seconds: 60 }), POPUP_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(first);
+      clearInterval(poll);
+      clearInterval(beat);
+    };
   }, [authState, surveyOpen, supportOpen, thanksOpen]);
 
   const {
@@ -334,6 +382,49 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
     refresh: refreshPointsNow,
     toasts: pointToasts,
   } = usePoints({ userId: authState === "signed_in" ? user?.id ?? null : null });
+
+  useEffect(() => {
+    awardPointsRef.current = awardPoints;
+  }, [awardPoints]);
+
+  /**
+   * A chat pays when it is started AND finished: opening a conversation and
+   * leaving it again, with at least two minutes in it. Closing the app mid-chat
+   * is not a finished chat, so only a screen change counts.
+   */
+  useEffect(() => {
+    if (authState !== "signed_in") return;
+    const wasChat = activeScreen === "chat" || activeScreen === "messages";
+    if (wasChat) {
+      chatSession.current = chatSession.current ?? { id: "open", at: Date.now() };
+      return;
+    }
+    const open = chatSession.current;
+    chatSession.current = null;
+    if (!open) return;
+    if (Date.now() - open.at >= CHAT_SECONDS * 1000) {
+      void awardPoints("chat_completed", "Started and finished a chat");
+    }
+  }, [activeScreen, authState, awardPoints]);
+
+  /**
+   * Watching a live match pays once, after a minute of actually being on the
+   * live match's analysis screen — not for tapping it and leaving.
+   */
+  useEffect(() => {
+    const live = activeScreen === "analysis" && selectedFixture?.status === "live";
+    if (live) {
+      liveSince.current = liveSince.current ?? Date.now();
+      return;
+    }
+    const since = liveSince.current;
+    liveSince.current = null;
+    if (!since || livePaid.current) return;
+    if (Date.now() - since >= LIVE_WATCH_SECONDS * 1000) {
+      livePaid.current = true;
+      void awardPoints("live_match_watched", "Watched a live match");
+    }
+  }, [activeScreen, selectedFixture, awardPoints]);
 
   // Any screen can ask for a fresh balance (the Account "Refresh" control does).
   useEffect(() => {
@@ -346,12 +437,13 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
    *  slow /api/points call can never render a 0 for a signed-in player. */
   const livePoints = pointState?.points ?? user?.walletPoints ?? 0;
 
-  // Opening the app on a new day pays the daily opener.
+  // Opening the app on a new day pays the return bonus — the one award that
+  // repeats once every task has been paid for good.
   const dailyAwarded = useRef(false);
   useEffect(() => {
     if (authState !== "signed_in" || dailyAwarded.current) return;
     dailyAwarded.current = true;
-    void awardPoints("daily_open", "Daily open");
+    void awardPoints("daily_return", "Back again today");
   }, [authState, awardPoints]);
 
   function showToast(msg: string) {
@@ -535,7 +627,7 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
   }
 
   async function handleToggleSaveMatch(matchId: string) {
-    void awardPoints("match_saved", "Match saved");
+    // Saving a match is a bookmark, not a task: it does not pay.
     const exists = savedMatchIds.includes(matchId);
     setSavedMatchIds((prev) =>
       exists ? prev.filter((id) => id !== matchId) : [...prev, matchId]
@@ -610,7 +702,8 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
     content: string;
     imageUrl?: string | null;
   }) {
-    void awardPoints("chat_message", "Community chat");
+    // A single message is not a task. The chat pays when it is opened and closed.
+    chatSession.current = chatSession.current ?? { id: payload.conversationId, at: Date.now() };
     try {
       const res = await fetch("/api/scraypr", {
         method: "POST",
@@ -682,7 +775,7 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
     track("match_viewed", `${match.home.short} v ${match.away.short}`);
     setAnalysisInitialTab(tab);
     setActiveScreen("analysis");
-    void awardPoints("ai_analysis", "AI analysis read");
+    // Reading analysis does not pay — asking us to think for you is not a task.
   }
 
   const signedInIdentity =
@@ -1160,7 +1253,15 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
       {authState === "signed_in" && (
         <SupportPopup
           open={supportOpen}
-          onClose={() => setSupportOpen(false)}
+          onClose={() => {
+            setSupportOpen(false);
+            setAskedPopup(null);
+            void fetch("/api/popups", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ event: "dismissed", kind: "contribution" }),
+            }).catch(() => {});
+          }}
           showToast={showToast}
           userCode={userProfileCode}
         />
@@ -1186,7 +1287,28 @@ function SportykitAppInner({ initialScreen }: { initialScreen?: ScreenId }) {
 
       {/* "How is it going?" — once a session at most, after a little while. */}
       {authState === "signed_in" && (
-        <SurveyPopup open={surveyOpen} seconds={secondsInApp.current} onClose={() => setSurveyOpen(false)} />
+        <SurveyPopup
+          open={surveyOpen}
+          seconds={secondsInApp.current}
+          title={askedPopup?.title}
+          body={askedPopup?.body}
+          onAnswered={() =>
+            void fetch("/api/popups", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ event: "answered", kind: "survey" }),
+            }).catch(() => {})
+          }
+          onClose={() => {
+            setSurveyOpen(false);
+            setAskedPopup(null);
+            void fetch("/api/popups", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ event: "dismissed", kind: "survey" }),
+            }).catch(() => {});
+          }}
+        />
       )}
     </div>
   );

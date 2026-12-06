@@ -307,14 +307,8 @@ export function BookingSlipView({
       await performShare(url, text);
       showToast("Share link ready.");
       setTab("saved");
-      // Sharing a slip is a rewarded action (server decides the amount).
-      void fetch("/api/points", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "slip_shared" }),
-      }).catch(() => {
-        /* points are a bonus, never a blocker */
-      });
+      // Sharing a slip is not a task in the ledger. The points come from
+      // generating a real booking code, which the server awards by itself.
     } catch (error) {
       showToast(
         error instanceof Error ? error.message : "Could not share the slip."

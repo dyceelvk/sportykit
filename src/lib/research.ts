@@ -69,12 +69,26 @@ export function formPoints(games: FixtureDetail["form"]["home"]) {
   return { points, played: Math.min(games.length, 6), goalsFor, goalsAgainst };
 }
 
-/** Which single market has the best evidence on this fixture. */
-export function bestMarketFor(fixture: Fixture): {
+/**
+ * Which single market has the best evidence on this fixture.
+ *
+ * `allowUnpriced` is the difference between "we cannot pick" and "we can pick
+ * without a bookmaker". SportyBet rate-limits us, and when it does the board
+ * arrives with no prices at all — the old code then found nothing to shortlist
+ * and told the player the board was quiet, which was untrue. With this flag the
+ * model prices the pick itself at fair odds (1 / probability) and the pick says
+ * so, because our own read is the product; the bookmaker's price is a
+ * cross-check, not the source.
+ */
+export function bestMarketFor(
+  fixture: Fixture,
+  opts: { allowUnpriced?: boolean } = {}
+): {
   market: "HOME_WIN" | "DRAW" | "AWAY_WIN" | "OVER_2_5" | "UNDER_2_5" | "BTTS_YES" | "BTTS_NO";
   probability: number;
   odds: number | null;
   label: string;
+  priced: boolean;
 } | null {
   const fc = fixture.forecast;
   const prices = fixture.prices;
@@ -94,13 +108,37 @@ export function bestMarketFor(fixture: Fixture): {
    * are weakest, so it is priced in but never the automatic choice.
    */
   const priced = options.filter((o) => o.probability > 0 && o.odds && o.odds >= 1.15);
-  if (priced.length === 0) return null;
+  if (priced.length > 0) {
+    priced.sort((a, b) => b.probability - a.probability);
+    const top = priced[0];
+    // Below 52% on a two-way or three-way market, nothing here is worth a pick.
+    if (top.probability < 52) return null;
+    return {
+      market: top.market,
+      probability: top.probability / 100,
+      odds: top.odds,
+      label: top.label,
+      priced: true,
+    };
+  }
 
-  priced.sort((a, b) => b.probability - a.probability);
-  const top = priced[0];
-  // Below 52% on a two-way or three-way market, nothing here is worth a pick.
+  if (!opts.allowUnpriced) return null;
+
+  // No bookmaker price: our model prices it, and says so.
+  const modelOnly = options
+    .filter((o) => o.probability > 0)
+    .map((o) => ({ ...o, odds: Number((100 / o.probability).toFixed(2)) }));
+  if (modelOnly.length === 0) return null;
+  modelOnly.sort((a, b) => b.probability - a.probability);
+  const top = modelOnly[0];
   if (top.probability < 52) return null;
-  return { market: top.market, probability: top.probability / 100, odds: top.odds, label: top.label };
+  return {
+    market: top.market,
+    probability: top.probability / 100,
+    odds: top.odds,
+    label: top.label,
+    priced: false,
+  };
 }
 
 /** Blend every signal into one score, and say which signals said what. */
@@ -210,7 +248,7 @@ export function whyLine(fixture: Fixture, signals: ResearchSignals): string {
   if (signals.lineups?.homeFormation || signals.lineups?.awayFormation) {
     bits.push(`${signals.lineups.homeFormation ?? "—"} v ${signals.lineups.awayFormation ?? "—"}`);
   }
-  if (signals.odds && signals.fairOdds) {
+  if (signals.odds && signals.fairOdds && Math.abs(signals.odds - signals.fairOdds) > 0.01) {
     const edge = ((signals.odds - signals.fairOdds) / signals.fairOdds) * 100;
     bits.push(
       edge > 2

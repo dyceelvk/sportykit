@@ -33,16 +33,27 @@ import { adjustPoints, ensurePointsSchema, pointsFor } from "./points";
 
 /* ------------------------------ Constants -------------------------------- */
 
-/** Coins granted on signup. */
-export const SIGNUP_COINS = 1000;
-/** Coins per naira at the launch rate (₦1 = 10 coins, so 1,000 coins = ₦100). */
-export const COINS_PER_NAIRA = 10;
+/**
+ * Coins granted on signup.
+ *
+ * The economy was re-based in December 2026: 100 points = 1 coin and 100 coins
+ * = ₦1, and every balance started from zero (the old ledger is archived, see
+ * `points.ts`). Nothing is handed out at signup any more — the eight tasks and
+ * the daily return are what a player earns from.
+ */
+export const SIGNUP_COINS = 0;
+/** Coins per naira: ₦1 = 100 coins. */
+export const COINS_PER_NAIRA = 100;
 /** Bets that must be played from our codes before coins unlock. */
 export const COINS_UNLOCK_BETS = 100;
-/** Loyalty points awarded for each winning code claim. */
-export const POINTS_PER_WIN = 150;
-/** Points needed before a payout can be requested (1 point = ₦1). */
-export const PAYOUT_THRESHOLD_POINTS = 2000;
+/** Points for a verified winning code — one task's worth, paid once per claim. */
+export const POINTS_PER_WIN = 10;
+/**
+ * Points before a payout can be requested: 10,000 points = 100 coins = ₦1.
+ * Payments are out of scope for this build; the threshold exists so the screen
+ * has a number to show, and it is the one line to change when they are in scope.
+ */
+export const PAYOUT_THRESHOLD_POINTS = 10_000;
 
 export const coinsToNaira = (coins: number) => Math.floor(coins / COINS_PER_NAIRA);
 
@@ -254,7 +265,8 @@ export async function readAccount(userId: number): Promise<RewardAccount> {
     coinsNaira: coinsToNaira(row.coins),
     coinsUnlocked: row.coins_unlocked,
     points,
-    pointsNaira: points,
+    // 100 points = 1 coin, 100 coins = ₦1 → 10,000 points = ₦1.
+    pointsNaira: points / (100 * COINS_PER_NAIRA),
     betsPlayed: row.bets_played,
     betsToUnlock: Math.max(0, COINS_UNLOCK_BETS - row.bets_played),
     betsWon: row.bets_won,

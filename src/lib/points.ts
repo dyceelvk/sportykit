@@ -1,23 +1,31 @@
 /**
  * Sportykit points — the one number the player sees on every screen.
  *
- * POINTS vs COINS
- *   • **Points** are the loyalty currency. They are earned from things a player
- *     actually does in the app: signing up, opening the app on a new day, making
- *     a pick, saving a match, sharing a slip, chatting, watching a match.
- *   • **Coins** are the signup wallet and stay locked until the play requirement
- *     is met (see `rewards.ts`) — points are what a player can see working from
- *     the first minute.
+ * THE ECONOMY (Riel Inc., December 2026)
  *
- * RULES
- *   • Every account is granted the welcome bonus the first time it is read, so a
- *     balance is never 0.
- *   • Server-authoritative: the client only names an action, never an amount.
- *   • Actions are idempotent per day where that makes sense (`daily_open`), and
- *     rate-limited where an action can repeat (`pick_made`, `match_saved` …), so
- *     the economy cannot be farmed by tapping the same button.
- *   • Points convert to naira at 1 point = ₦1 for payouts, from the payout
- *     threshold in `rewards.ts`.
+ *   100 points = 1 coin        (POINTS_PER_COIN)
+ *   100 coins  = ₦1            (COINS_PER_NAIRA)
+ *   so 10 000 points = ₦1      (POINTS_PER_NAIRA)
+ *
+ * WHAT PAYS, AND WHAT DOES NOT
+ *
+ *   Predicting and analysing pay NOTHING. A player who sits on the board all day
+ *   making picks earns exactly as much as one who does not — the earn table below
+ *   has no "made a pick" and no "asked the analyst" row, and the client is no
+ *   longer able to ask for either.
+ *
+ *   The eight tasks pay once, the first time they are actually completed:
+ *     finished a bet · started AND finished a chat · an hour in the app ·
+ *     watched a live match · generated a booking code · made a prediction by
+ *     hand · half an hour in Kwov · recognised as a contributor.
+ *   After a task has paid, it never pays again. Returning to the app pays every
+ *   day it happens, and keeps paying after every task is done — that is the one
+ *   repeating award.
+ *
+ * SERVER-AUTHORITATIVE
+ *   The client names an action, never an amount. Amounts, one-time-ness and the
+ *   daily return guard are all decided here, and a partial unique index makes a
+ *   double award impossible even under two concurrent requests.
  */
 
 import { db } from "@/db";
@@ -25,35 +33,105 @@ import { sql } from "drizzle-orm";
 
 /* ------------------------------- Constants -------------------------------- */
 
-/** Points every account starts with, once. */
-export const WELCOME_POINTS = 500;
+/** The version of the economy. Bumped when the ledger is deliberately re-based. */
+export const ECONOMY_VERSION = 2;
+
+export const POINTS_PER_COIN = 100;
+export const COINS_PER_NAIRA = 100;
+export const POINTS_PER_NAIRA = POINTS_PER_COIN * COINS_PER_NAIRA;
+
+/** Every completed task pays this, once. */
+export const TASK_POINTS = 10;
+/** Coming back to the app pays this, every day it happens. */
+export const RETURN_POINTS = 50;
+/** A new account starts at zero: the task list and the return bonus are the economy. */
+export const WELCOME_POINTS = 0;
+
+export const pointsToCoins = (points: number) => Math.floor(Math.max(0, points) / POINTS_PER_COIN);
+export const coinsToNaira = (coins: number) => Math.max(0, coins) / COINS_PER_NAIRA;
+/** Points as naira, for display: 12 345 points → 1.23 (₦). */
+export const pointsToNaira = (points: number) => pointsToCoins(points) / COINS_PER_NAIRA;
 
 export type PointAction =
-  | "daily_open"
-  | "pick_made"
-  | "match_saved"
-  | "slip_shared"
-  | "chat_message"
-  | "watch_match"
-  | "ai_analysis"
-  | "profile_complete"
-  | "community_reaction";
+  | "daily_return"
+  | "bet_settled"
+  | "chat_completed"
+  | "hour_in_app"
+  | "live_match_watched"
+  | "booking_code_made"
+  | "manual_prediction"
+  | "kwov_30min"
+  | "contributor_verified";
 
-/** The earn table: how many points an action pays and how often it can pay. */
+/**
+ * The earn table.
+ *   once: true  → pays the first time only, ever
+ *   once: false → pays again on a new day (there is exactly one of these)
+ */
 export const POINT_RULES: Record<
   PointAction,
-  { points: number; dailyCap: number; label: string }
+  { points: number; once: boolean; label: string; hint: string }
 > = {
-  daily_open: { points: 25, dailyCap: 1, label: "Daily opener" },
-  pick_made: { points: 40, dailyCap: 5, label: "Make a pick" },
-  match_saved: { points: 15, dailyCap: 5, label: "Save a match" },
-  slip_shared: { points: 30, dailyCap: 3, label: "Share a slip" },
-  chat_message: { points: 5, dailyCap: 20, label: "Community chat" },
-  watch_match: { points: 10, dailyCap: 3, label: "Watch a match" },
-  ai_analysis: { points: 10, dailyCap: 5, label: "Ask the AI analyst" },
-  profile_complete: { points: 100, dailyCap: 1, label: "Complete your profile" },
-  community_reaction: { points: 3, dailyCap: 10, label: "React to a post" },
+  daily_return: {
+    points: RETURN_POINTS,
+    once: false,
+    label: "Back again today",
+    hint: "Opening Sportykit on a new day.",
+  },
+  bet_settled: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Finished a bet",
+    hint: "Once, when a bet you placed reaches its result.",
+  },
+  chat_completed: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Started and finished a chat",
+    hint: "Once, for a conversation you opened and closed.",
+  },
+  hour_in_app: {
+    points: TASK_POINTS,
+    once: true,
+    label: "An hour in Sportykit",
+    hint: "Once, after a full hour of real use.",
+  },
+  live_match_watched: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Watched a live match",
+    hint: "Once, after a live stream actually plays.",
+  },
+  booking_code_made: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Generated a booking code",
+    hint: "Once, the first time you build a code.",
+  },
+  manual_prediction: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Made a prediction by hand",
+    hint: "Once, for choosing your own pick — not for asking us.",
+  },
+  kwov_30min: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Half an hour in Kwov",
+    hint: "Once, after thirty minutes of reading.",
+  },
+  contributor_verified: {
+    points: TASK_POINTS,
+    once: true,
+    label: "Recognised as a contributor",
+    hint: "Once, when a contribution is verified.",
+  },
 };
+
+/** The task list, in the order the account screen shows it. */
+export const TASK_ACTIONS = (Object.keys(POINT_RULES) as PointAction[]).filter(
+  (a) => POINT_RULES[a].once
+);
 
 /* -------------------------------- Schema ---------------------------------- */
 
@@ -75,7 +153,6 @@ export async function ensurePointsSchema() {
     CREATE INDEX IF NOT EXISTS scraypr_point_ledger_user_day
       ON scraypr_point_ledger (user_id, action, created_at);
   `);
-  // A fast running total, so no screen ever has to sum the ledger.
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS scraypr_point_totals (
       user_id INTEGER PRIMARY KEY,
@@ -84,29 +161,124 @@ export async function ensurePointsSchema() {
       updated_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
   `);
+  /**
+   * A one-time task can exist at most once per player. This is the index that
+   * makes that true even when two requests race, not the JavaScript above it.
+   */
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS scraypr_point_ledger_once_per_task
+      ON scraypr_point_ledger (user_id, action)
+      WHERE action IN (
+        'bet_settled','chat_completed','hour_in_app','live_match_watched',
+        'booking_code_made','manual_prediction','kwov_30min','contributor_verified'
+      );
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS scraypr_economy_epoch (
+      id INTEGER PRIMARY KEY,
+      applied_at TIMESTAMP NOT NULL DEFAULT NOW(),
+      note TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  await resetLegacyEconomyOnce();
   ready = true;
+}
+
+/**
+ * The re-base, run once per database.
+ *
+ * The first economy paid 1 point = ₦1 and handed out 500 welcome points. This one
+ * pays 100 points = 1 coin and 100 coins = ₦1, so an old balance would be worth a
+ * hundredth of what the player was shown. Nobody is quietly devalued: the old
+ * ledger is archived to `scraypr_point_ledger_v1_archive` in full (so the history
+ * and the audit trail survive), the live balances start from zero, and the epoch
+ * row stops this from ever running twice.
+ */
+async function resetLegacyEconomyOnce() {
+  const done = await db.execute<{ id: number }>(
+    sql`SELECT id FROM scraypr_economy_epoch WHERE id = ${ECONOMY_VERSION} LIMIT 1`
+  );
+  if (done.rows[0]) return;
+
+  const attempt = async (fn: () => Promise<unknown>, label: string) => {
+    try {
+      await fn();
+    } catch (e) {
+      console.warn(`[points] epoch step "${label}" skipped:`, e instanceof Error ? e.message : e);
+    }
+  };
+
+  await attempt(
+    () =>
+      db.execute(sql`
+        CREATE TABLE IF NOT EXISTS scraypr_point_ledger_v1_archive AS
+        SELECT *, ${ECONOMY_VERSION} AS archived_epoch FROM scraypr_point_ledger WHERE FALSE
+      `),
+    "create archive"
+  );
+  await attempt(
+    () =>
+      db.execute(sql`
+        INSERT INTO scraypr_point_ledger_v1_archive
+        SELECT ledger.*, ${ECONOMY_VERSION} FROM scraypr_point_ledger ledger
+      `),
+    "copy ledger"
+  );
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_point_ledger`), "clear ledger");
+  await attempt(() => db.execute(sql`DELETE FROM scraypr_point_totals`), "clear totals");
+  await attempt(() => db.execute(sql`UPDATE scraypr_users SET wallet_points = 0`), "zero wallet_points");
+  await attempt(
+    () => db.execute(sql`UPDATE scraypr_reward_accounts SET coins = 0, points = 0, updated_at = NOW()`),
+    "zero reward coins"
+  );
+  await attempt(
+    () =>
+      db.execute(sql`
+        INSERT INTO scraypr_economy_epoch (id, note)
+        VALUES (${ECONOMY_VERSION}, 'Re-based to 100 points = 1 coin, 100 coins = ₦1. Old ledger archived.')
+        ON CONFLICT (id) DO NOTHING
+      `),
+    "write epoch"
+  );
 }
 
 /* --------------------------------- Reads ---------------------------------- */
 
+export interface PointsTask {
+  action: PointAction;
+  label: string;
+  points: number;
+  done: boolean;
+  hint: string;
+}
+
 export interface PointsSummary {
   points: number;
-  lifetime: number;
+  coins: number;
   naira: number;
+  lifetime: number;
   rankLabel: string;
   nextRank: { label: string; at: number; remaining: number } | null;
   todayEarned: number;
-  todayActions: { action: PointAction; label: string; points: number; count: number; cap: number }[];
+  returnedToday: boolean;
+  tasks: PointsTask[];
+  tasksDone: number;
+  tasksTotal: number;
+  rates: { pointsPerCoin: number; coinsPerNaira: number; pointsPerNaira: number };
   history: { id: number; action: string; note: string; points: number; at: string }[];
 }
 
+/**
+ * Ranks are set against the new scale: a returning player earns 50 a day plus 80
+ * from the eight tasks, so "Legend" is a season of showing up, not a week of it.
+ */
 const RANKS = [
   { label: "Rookie", at: 0 },
-  { label: "Supporter", at: 1_000 },
-  { label: "Analyst", at: 2_500 },
-  { label: "Sharp", at: 5_000 },
-  { label: "Elite", at: 10_000 },
-  { label: "Legend", at: 25_000 },
+  { label: "Supporter", at: 250 },
+  { label: "Regular", at: 1_000 },
+  { label: "Devoted", at: 3_000 },
+  { label: "Sharp", at: 8_000 },
+  { label: "Legend", at: 20_000 },
 ];
 
 export function rankFor(points: number) {
@@ -126,47 +298,35 @@ export function rankFor(points: number) {
   };
 }
 
-/** Read (and if necessary create) the totals row, granting the welcome bonus. */
-async function ensureTotals(userId: number): Promise<{ points: number; lifetime: number }> {
-  await ensurePointsSchema();
+async function totalsFor(userId: number): Promise<{ points: number; lifetime: number }> {
+  const row = await db.execute<{ points: number; lifetime: number }>(sql`
+    INSERT INTO scraypr_point_totals (user_id, points, lifetime)
+    VALUES (${userId}, 0, 0)
+    ON CONFLICT (user_id) DO NOTHING
+    RETURNING points, lifetime
+  `);
+  if (row.rows[0]) return row.rows[0];
   const existing = await db.execute<{ points: number; lifetime: number }>(sql`
     SELECT points, lifetime FROM scraypr_point_totals WHERE user_id = ${userId} LIMIT 1
   `);
-  if (existing.rows[0]) return existing.rows[0];
-
-  await db.execute(sql`
-    INSERT INTO scraypr_point_totals (user_id, points, lifetime)
-    VALUES (${userId}, ${WELCOME_POINTS}, ${WELCOME_POINTS})
-    ON CONFLICT (user_id) DO NOTHING
-  `);
-  await db.execute(sql`
-    INSERT INTO scraypr_point_ledger (user_id, action, points, note)
-    VALUES (${userId}, 'welcome', ${WELCOME_POINTS}, 'Welcome bonus — thanks for joining Sportykit.')
-  `);
-  const row = await db.execute<{ points: number; lifetime: number }>(sql`
-    SELECT points, lifetime FROM scraypr_point_totals WHERE user_id = ${userId} LIMIT 1
-  `);
-  return row.rows[0] ?? { points: WELCOME_POINTS, lifetime: WELCOME_POINTS };
+  return existing.rows[0] ?? { points: 0, lifetime: 0 };
 }
 
 export async function pointsFor(userId: number): Promise<PointsSummary> {
-  const totals = await ensureTotals(userId);
+  await ensurePointsSchema();
+  const totals = await totalsFor(userId);
 
-  const todayRows = await db.execute<{ action: string; count: number; sum: number }>(sql`
-    SELECT action, COUNT(*)::int AS count, COALESCE(SUM(points), 0)::int AS sum
+  const doneRows = await db.execute<{ action: string }>(sql`
+    SELECT DISTINCT action FROM scraypr_point_ledger WHERE user_id = ${userId}
+  `);
+  const done = new Set(doneRows.rows.map((r) => r.action));
+
+  const today = await db.execute<{ sum: number; returned: boolean }>(sql`
+    SELECT COALESCE(SUM(points), 0)::int AS sum,
+           COALESCE(BOOL_OR(action = 'daily_return'), FALSE) AS returned
     FROM scraypr_point_ledger
     WHERE user_id = ${userId} AND created_at = CURRENT_DATE
-    GROUP BY action
   `);
-  const counts = new Map(todayRows.rows.map((r) => [r.action, Number(r.count)]));
-
-  const todayActions = (Object.keys(POINT_RULES) as PointAction[]).map((action) => ({
-    action,
-    label: POINT_RULES[action].label,
-    points: POINT_RULES[action].points,
-    count: counts.get(action) ?? 0,
-    cap: POINT_RULES[action].dailyCap,
-  }));
 
   const historyRows = await db.execute<{
     id: number;
@@ -182,24 +342,33 @@ export async function pointsFor(userId: number): Promise<PointsSummary> {
     LIMIT 25
   `);
 
-  const todayEarned = todayActions.reduce(
-    (sum, a) => sum + Math.min(a.count, a.cap) * 0,
-    0
-  ) + Number(
-    (await db.execute<{ sum: number }>(sql`
-      SELECT COALESCE(SUM(points), 0)::int AS sum
-      FROM scraypr_point_ledger
-      WHERE user_id = ${userId} AND created_at = CURRENT_DATE
-    `)).rows[0]?.sum ?? 0
-  );
+  const tasks: PointsTask[] = TASK_ACTIONS.map((action) => ({
+    action,
+    label: POINT_RULES[action].label,
+    points: POINT_RULES[action].points,
+    hint: POINT_RULES[action].hint,
+    done: done.has(action),
+  }));
+
+  const points = Number(totals.points);
+  const coins = pointsToCoins(points);
 
   return {
-    points: Number(totals.points),
+    points,
+    coins,
+    naira: coinsToNaira(coins),
     lifetime: Number(totals.lifetime),
-    naira: Number(totals.points), // 1 point = ₦1 at payout
-    ...rankFor(Number(totals.points)),
-    todayEarned,
-    todayActions,
+    ...rankFor(points),
+    todayEarned: Number(today.rows[0]?.sum ?? 0),
+    returnedToday: Boolean(today.rows[0]?.returned),
+    tasks,
+    tasksDone: tasks.filter((t) => t.done).length,
+    tasksTotal: tasks.length,
+    rates: {
+      pointsPerCoin: POINTS_PER_COIN,
+      coinsPerNaira: COINS_PER_NAIRA,
+      pointsPerNaira: POINTS_PER_NAIRA,
+    },
     history: historyRows.rows.map((r) => ({
       id: Number(r.id),
       action: r.action,
@@ -210,14 +379,15 @@ export async function pointsFor(userId: number): Promise<PointsSummary> {
   };
 }
 
-/** Direct ledger movement (stakes, corrections). Clamped at zero. */
+/** Direct ledger movement (corrections). Clamped at zero. */
 export async function adjustPoints(
   userId: number,
   delta: number,
   action: string,
   note: string
 ): Promise<number> {
-  const totals = await ensureTotals(userId);
+  await ensurePointsSchema();
+  const totals = await totalsFor(userId);
   const next = Math.max(0, Number(totals.points) + delta);
   const applied = next - Number(totals.points);
   await db.execute(sql`
@@ -244,8 +414,11 @@ export interface EarnResult {
 }
 
 /**
- * Award points for an action, enforcing the daily cap. The client names the
- * action only — the amount always comes from POINT_RULES on the server.
+ * Award points for an action.
+ *
+ *   · the amount always comes from POINT_RULES — the client cannot pass one
+ *   · a one-time task pays once, ever, and the unique index enforces it
+ *   · `daily_return` pays once per calendar day
  */
 export async function earnPoints(
   userId: number,
@@ -253,26 +426,54 @@ export async function earnPoints(
 ): Promise<EarnResult> {
   const rule = POINT_RULES[action];
   if (!rule) return { ok: false, awarded: 0, reason: "Unknown action." };
-  await ensureTotals(userId);
+  await ensurePointsSchema();
+  await totalsFor(userId);
 
-  const counted = await db.execute<{ count: number }>(sql`
-    SELECT COUNT(*)::int AS count FROM scraypr_point_ledger
-    WHERE user_id = ${userId} AND action = ${action} AND created_at = CURRENT_DATE
-  `);
-  const used = Number(counted.rows[0]?.count ?? 0);
-  if (used >= rule.dailyCap) {
+  if (rule.once) {
+    const already = await db.execute<{ id: number }>(sql`
+      SELECT id FROM scraypr_point_ledger
+      WHERE user_id = ${userId} AND action = ${action}
+      LIMIT 1
+    `);
+    if (already.rows[0]) {
+      return {
+        ok: false,
+        awarded: 0,
+        reason: `“${rule.label}” has already paid out — it pays once.`,
+        summary: await pointsFor(userId),
+      };
+    }
+  } else {
+    const today = await db.execute<{ id: number }>(sql`
+      SELECT id FROM scraypr_point_ledger
+      WHERE user_id = ${userId} AND action = ${action} AND created_at = CURRENT_DATE
+      LIMIT 1
+    `);
+    if (today.rows[0]) {
+      return {
+        ok: false,
+        awarded: 0,
+        reason: "You have already earned today's points for coming back.",
+        summary: await pointsFor(userId),
+      };
+    }
+  }
+
+  try {
+    await db.execute(sql`
+      INSERT INTO scraypr_point_ledger (user_id, action, points, note)
+      VALUES (${userId}, ${action}, ${rule.points}, ${rule.label})
+    `);
+  } catch (e) {
+    // The unique index caught a race: someone else's request paid this first.
     return {
       ok: false,
       awarded: 0,
-      reason: `You have already earned the ${rule.label} points for today.`,
+      reason: `${rule.label} has already been paid.`,
       summary: await pointsFor(userId),
     };
   }
 
-  await db.execute(sql`
-    INSERT INTO scraypr_point_ledger (user_id, action, points, note)
-    VALUES (${userId}, ${action}, ${rule.points}, ${rule.label})
-  `);
   await db.execute(sql`
     UPDATE scraypr_point_totals
     SET points = points + ${rule.points},

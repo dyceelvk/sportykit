@@ -862,8 +862,9 @@ export async function POST(req: NextRequest) {
       let afterSubmit = await pointsPayload(sessionUser.id);
       if ((afterSubmit?.points ?? 0) >= stake) {
         await adjustPoints(sessionUser.id, -stake, "prediction_stake", `Pick: ${pickedLabel}`);
-        // Making a pick is itself a rewarded action.
-        await earnPoints(sessionUser.id, "pick_made");
+        // Predicting pays nothing on its own. The one task here is making your
+        // own pick by hand, and it pays exactly once.
+        await earnPoints(sessionUser.id, "manual_prediction");
         afterSubmit = await pointsPayload(sessionUser.id);
       }
       const updatedUser = sessionUser;
