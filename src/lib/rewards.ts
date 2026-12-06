@@ -30,6 +30,7 @@ import crypto from "crypto";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
 import { adjustPoints, ensurePointsSchema, pointsFor } from "./points";
+import { POINTS_PER_NAIRA, coinsToNaira } from "./economy";
 
 /* ------------------------------ Constants -------------------------------- */
 
@@ -43,29 +44,23 @@ import { adjustPoints, ensurePointsSchema, pointsFor } from "./points";
  */
 export const SIGNUP_COINS = 0;
 /** Coins per naira: ₦1 = 100 coins. */
-export const COINS_PER_NAIRA = 100;
+export { COINS_PER_NAIRA, PAYOUT_FLOOR_COINS, PAYOUT_FLOOR_NAIRA, PAYOUT_THRESHOLD_POINTS } from "./economy";
+import { COINS_PER_NAIRA, PAYOUT_FLOOR_COINS, PAYOUT_FLOOR_NAIRA, PAYOUT_THRESHOLD_POINTS } from "./economy";
 /** Bets that must be played from our codes before coins unlock. */
 export const COINS_UNLOCK_BETS = 100;
 /** Points for a verified winning code — one task's worth, paid once per claim. */
 export const POINTS_PER_WIN = 10;
-/**
- * THE CASH-OUT FLOOR
- *
- *   ₦2,000 — and it is counted in coins, because coins are what a player holds:
- *   2,000 × 100 = 200,000 coins = 20,000,000 points.
- *
- * Below the floor the button is not offered at all; the Account screen shows how
- * far away it is instead, in the same coins the balance is written in.
- */
-export const PAYOUT_FLOOR_NAIRA = 2_000;
-export const PAYOUT_FLOOR_COINS = PAYOUT_FLOOR_NAIRA * COINS_PER_NAIRA; // 200,000
-export const PAYOUT_THRESHOLD_POINTS = PAYOUT_FLOOR_COINS * 100; // 20,000,000
+/* The cash-out floor itself — ₦20, 2,000 coins, 200,000 points — lives in
+   `economy.ts` so the screens can quote it without importing this module. */
 
-export const coinsToNaira = (coins: number) => Math.floor(coins / COINS_PER_NAIRA);
 /** Coins back to points, so a floor written in naira can be compared to a balance. */
 export const coinsToPoints = (coins: number) => coins * 100;
-/** The naira a points balance is actually worth: 10,000 points = ₦1. */
-export const pointsToNaira = (points: number) => points / (100 * COINS_PER_NAIRA);
+/**
+ * The naira a points balance is actually worth: 10,000 points = ₦1. Kept named
+ * differently from the plain formatter so the two can never be confused.
+ */
+export const pointsToNaira = (points: number) => points / POINTS_PER_NAIRA;
+export { coinsToNaira };
 
 /* -------------------------------- Schema --------------------------------- */
 

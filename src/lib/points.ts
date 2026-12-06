@@ -36,40 +36,35 @@ import { sql } from "drizzle-orm";
 /** The version of the economy. Bumped when the ledger is deliberately re-based. */
 export const ECONOMY_VERSION = 2;
 
-export const POINTS_PER_COIN = 100;
-export const COINS_PER_NAIRA = 100;
-export const POINTS_PER_NAIRA = POINTS_PER_COIN * COINS_PER_NAIRA;
-
-/** Every completed task pays this, once. */
-export const TASK_POINTS = 10;
-/** Coming back to the app pays this, every day it happens. */
-export const RETURN_POINTS = 100;
+export {
+  COINS_PER_NAIRA,
+  POINTS_PER_COIN,
+  POINTS_PER_NAIRA,
+  RETURN_POINTS,
+  TASK_POINTS,
+  coinLabel,
+  coinsToNaira,
+  pointsToCoins,
+  pointsToNaira,
+} from "./economy";
+import {
+  COINS_PER_NAIRA,
+  POINTS_PER_COIN,
+  POINTS_PER_NAIRA,
+  RETURN_POINTS,
+  TASK_POINTS,
+  coinsToNaira,
+  pointsToCoins,
+} from "./economy";
 /**
- * Signing up pays 100 coins (10 000 points = ₦1) the moment the account exists —
+ * Signing up pays 100 coins (10,000 points = ₦1) the moment the account exists —
  * it is the first thing the welcome screen promises, so it is the first thing the
- * ledger should be able to show.
+ * ledger should be able to show. Defined in `economy.ts`.
  */
-export const WELCOME_POINTS = 10_000;
-export const WELCOME_COINS = WELCOME_POINTS / POINTS_PER_COIN;
-/**
- * A friend who joins on your link pays 2 000 coins (200 000 points = ₦20). It is
- * paid to the person who invited, once per friend, and only for an account that
- * really does join — the unique index on `scraypr_referrals.referred_id` is what
- * makes "once per friend" true even under a double submit.
- */
-export const REFERRAL_POINTS = 200_000;
-export const REFERRAL_COINS = REFERRAL_POINTS / POINTS_PER_COIN;
-/** Guard rail against a link being farmed; raise it if you ever want to. */
-export const REFERRAL_CAP = 100;
+export { WELCOME_COINS, WELCOME_POINTS, REFERRAL_COINS, REFERRAL_POINTS, REFERRAL_CAP } from "./economy";
+import { WELCOME_COINS, WELCOME_POINTS } from "./economy";
 
-export const pointsToCoins = (points: number) => Math.floor(Math.max(0, points) / POINTS_PER_COIN);
-export const coinsToNaira = (coins: number) => Math.max(0, coins) / COINS_PER_NAIRA;
-/** Points as naira, for display: 12 345 points → 1.23 (₦). */
-export const pointsToNaira = (points: number) => pointsToCoins(points) / COINS_PER_NAIRA;
 
-/** "2,000 coins" — the way the app should say it. */
-export const coinLabel = (points: number) =>
-  `${pointsToCoins(points).toLocaleString("en-NG")} coin${pointsToCoins(points) === 1 ? "" : "s"}`;
 
 export type PointAction =
   | "daily_return"

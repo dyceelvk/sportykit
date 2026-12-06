@@ -1,6 +1,12 @@
 "use client";
 
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@/lib/version";
+import {
+  PAYOUT_FLOOR_COINS,
+  PAYOUT_FLOOR_NAIRA,
+  REFERRAL_COINS,
+  WELCOME_COINS,
+} from "@/lib/economy";
 import { installCopy, installTarget } from "@/lib/download-app";
 import { RielosSignature } from "./brand/Rielos";
 import React, { useState } from "react";
@@ -442,7 +448,7 @@ export function AccountView({
             </div>
 
             {/* INVITE A FRIEND — a link that pays, and says so plainly */}
-            <InviteCard referralCoins={pointsState?.referralCoins ?? 2000} />
+            <InviteCard />
 
                         {/* History straight from the ledger */}
             <div className="scraypr-glass-card rounded-3xl p-5 space-y-2">
@@ -493,7 +499,8 @@ export function AccountView({
               <ChevronRight className="w-4 h-4" />
             </button>
             <p className="-mt-1 text-center text-[10.5px] text-slate-400">
-              Cash-out opens at ₦2,000 — 200,000 coins. You are holding{" "}
+              Cash-out opens at ₦{PAYOUT_FLOOR_NAIRA.toLocaleString()} —{" "}
+              {PAYOUT_FLOOR_COINS.toLocaleString()} coins. You are holding{" "}
               <span className="font-bold text-amber-200">
                 {(pointsState?.coins ?? 0).toLocaleString()} coins
               </span>
@@ -693,6 +700,11 @@ export function AccountView({
         onAvatarChanged={(url) => onUpdateUser({ avatarUrl: url })}
       />
 
+      {/* INVITE A FRIEND — on the account screen itself. It is not a settings
+          detail and it is not hidden behind a sub-view: a player who cannot see
+          the link cannot share it. */}
+      <InviteCard />
+
       {/* Telegram: where match updates are dropped. */}
       <TelegramCard variant="banner" />
 
@@ -723,7 +735,7 @@ export function AccountView({
           {
             id: "rewards",
             label: "Rewards & Payouts",
-            badge: "1,000 coins",
+            badge: null,
             icon: Coins,
             action: () => setSubView("rewards"),
           },
@@ -1280,7 +1292,7 @@ export function SettingsView({
  * link, how many friends joined on it, and what that has earned. Copying is done
  * with the clipboard API and falls back to selecting the text.
  */
-function InviteCard({ referralCoins }: { referralCoins: number }) {
+function InviteCard({ referralCoins = REFERRAL_COINS }: { referralCoins?: number } = {}) {
   const [invite, setInvite] = React.useState<{
     url: string;
     code: string;
@@ -1356,7 +1368,7 @@ function InviteCard({ referralCoins }: { referralCoins: number }) {
         <span className="font-bold text-emerald-300">
           {(invite?.coinsPerFriend ?? referralCoins).toLocaleString()} coins
         </span>
-        , and they start with 100. Keep your points and use them on bets.
+        , and they start with {WELCOME_COINS}. Keep your points and use them on bets.
       </p>
 
       {error && <p className="text-[11px] text-rose-300">{error}</p>}

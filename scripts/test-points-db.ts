@@ -35,6 +35,8 @@ import { db } from "../src/db";
 import { sql } from "drizzle-orm";
 
 const USER = 990001;
+/** A second account with no history, for the "too poor to cash out" checks. */
+const PUNTER = 990002;
 let pass = 0;
 const fails: string[] = [];
 function check(name: string, got: unknown, want: unknown) {
@@ -60,6 +62,13 @@ async function clean() {
   await attempt(() => db.execute(sql`DELETE FROM scraypr_reward_events WHERE user_id = ${USER}`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_reward_accounts WHERE user_id = ${USER}`));
   await attempt(() => db.execute(sql`DELETE FROM scraypr_payout_accounts WHERE user_id = ${USER}`));
+  for (const id of [USER, PUNTER, USER + 1]) {
+    await attempt(() => db.execute(sql`DELETE FROM scraypr_point_ledger WHERE user_id = ${id}`));
+    await attempt(() => db.execute(sql`DELETE FROM scraypr_point_totals WHERE user_id = ${id}`));
+    await attempt(() => db.execute(sql`DELETE FROM scraypr_reward_accounts WHERE user_id = ${id}`));
+    await attempt(() => db.execute(sql`DELETE FROM scraypr_payout_accounts WHERE user_id = ${id}`));
+    await attempt(() => db.execute(sql`DELETE FROM scraypr_payout_requests WHERE user_id = ${id}`));
+  }
 }
 
 (async () => {
@@ -176,37 +185,38 @@ async function clean() {
   check("referral · the code never changes", mineAgain.code, (await inviteFor(USER)).code);
   const paid = await payReferral(mineAgain.code, friend);
   check("referral · a joined friend pays the inviter", paid.awarded, REFERRAL_POINTS);
-  check("referral · 2 000 coins", REFERRAL_COINS, 2000);
+  check("referral · 2,000 coins", REFERRAL_COINS, 2000);
+  check("referral · exactly one referral reaches the cash-out floor", REFERRAL_COINS, PAYOUT_FLOOR_COINS);
   const paidAgain = await payReferral(mineAgain.code, friend);
   check("referral · the same friend cannot pay twice", paidAgain.awarded, 0);
   const selfRef = await payReferral(mineAgain.code, USER);
   check("referral · you cannot refer yourself", selfRef.awarded, 0);
 
   // -------------------------------------------------------- the cash-out floor
-  check("cash-out · the floor is ₦2,000", PAYOUT_FLOOR_NAIRA, 2000);
-  check("cash-out · 200,000 coins of it", PAYOUT_FLOOR_COINS, 200_000);
-  check("cash-out · which is 20,000,000 points", PAYOUT_THRESHOLD_POINTS, 20_000_000);
-  check("cash-out · and 20,000,000 points really is ₦2,000", floorNaira(20_000_000), 2000);
+  check("cash-out · the floor is ₦20", PAYOUT_FLOOR_NAIRA, 20);
+  check("cash-out · 2,000 coins of it", PAYOUT_FLOOR_COINS, 2_000);
+  check("cash-out · which is 200,000 points", PAYOUT_THRESHOLD_POINTS, 200_000);
+  check("cash-out · and 200,000 points really is ₦20", floorNaira(200_000), 20);
   check("cash-out · 10,000 points is ₦1, not ₦10,000", floorNaira(10_000), 1);
 
   {
-    const below = await readAccount(USER);
+    const below = await readAccount(PUNTER);
     check("cash-out · an ordinary balance cannot cash out", below.canRequestPayout, false);
-    check("cash-out · and it is told how far away the floor is", below.payoutFloor.naira, 2000);
-    await savePayoutAccount(USER, {
+    check("cash-out · and it is told how far away the floor is", below.payoutFloor.naira, 20);
+    await savePayoutAccount(PUNTER, {
       bankName: "Test Bank",
       accountNumber: "0123456789",
       accountName: "Test Account",
     });
     let refused = "";
     try {
-      await requestPayout(USER);
+      await requestPayout(PUNTER);
     } catch (e) {
       refused = e instanceof Error ? e.message : String(e);
     }
     check(
       "cash-out · asking below the floor is refused, in coins",
-      /200,000 coins/.test(refused) && /₦2,000/.test(refused),
+      /2,000 coins/.test(refused) && /₦20/.test(refused),
       true
     );
     console.log(`   (refusal reads: ${refused})`);
@@ -218,7 +228,11 @@ async function clean() {
     if (owed > 0) await creditLedger(USER, "test_topup", owed, "test top-up to the floor");
     const at = await readAccount(USER);
     check("cash-out · at the floor the button unlocks", at.canRequestPayout, true);
-    check("cash-out · the floor is worth ₦2,000 when cashed", Math.round(floorNaira(at.points)), 2000);
+    check(
+      "cash-out · a balance sitting above the floor is worth at least ₦20",
+      Math.round(floorNaira(at.points)) >= 20,
+      true
+    );
     check("cash-out · nothing left to reach", at.payoutFloor.coinsRemaining, 0);
   }
 
