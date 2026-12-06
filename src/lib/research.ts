@@ -44,6 +44,8 @@ export interface ResearchSignals {
   fairOdds: number | null;
   /** 0..100 — how much of the evidence agrees. Never sold as a guarantee. */
   score: number;
+  /** False when there was no bookmaker price and the model priced the pick. */
+  marketPriced: boolean;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -144,7 +146,7 @@ export function bestMarketFor(
 /** Blend every signal into one score, and say which signals said what. */
 export function scoreFixture(
   fixture: Fixture,
-  choice: { market: string; probability: number; odds: number | null },
+  choice: { market: string; probability: number; odds: number | null; priced?: boolean },
   detail: FixtureDetail | null
 ): ResearchSignals {
   const home = detail ? formPoints(detail.form.home) : { points: 0, played: 0, goalsFor: 0, goalsAgainst: 0 };
@@ -224,6 +226,7 @@ export function scoreFixture(
     odds: choice.odds,
     fairOdds: Number(fair.toFixed(2)),
     score: Math.round(score),
+    marketPriced: choice.priced !== false,
   };
 }
 
@@ -258,5 +261,8 @@ export function whyLine(fixture: Fixture, signals: ResearchSignals): string {
         : "priced about fair"
     );
   }
-  return bits.length ? bits.join(" · ") : "Model and market agree on this one.";
+  if (bits.length) return bits.join(" · ");
+  return signals.marketPriced
+    ? "Model and market agree on this one."
+    : "Our own read from form, table and team sheets — no bookmaker price on this one.";
 }

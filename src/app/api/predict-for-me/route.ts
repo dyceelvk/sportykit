@@ -150,7 +150,11 @@ export async function POST(req: NextRequest) {
             detail = detailFromFixtureOnly(fixture);
           }
 
-          const signals = scoreFixture(fixture, choice, detail);
+          const signals = scoreFixture(
+            fixture,
+            { market: choice.market, probability: choice.probability, odds: choice.odds, priced: choice.priced },
+            detail
+          );
           if (signals.score < minScore) continue;
 
           picks.push({
