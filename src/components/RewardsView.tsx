@@ -295,9 +295,9 @@ export function RewardsView({ onBack }: { onBack: () => void }) {
               <p className="text-[10px] text-slate-400">= {naira(account.pointsNaira)}</p>
               <p className="mt-1.5 text-[9px] text-slate-400">
                 {account.canRequestPayout
-                  ? `Ready to cash out — floor is ${naira(account.payoutFloor?.naira ?? 2000)}`
+                  ? `Ready to cash out — floor is ${naira(account.payoutFloor?.naira ?? 200000)}`
                   : `${(account.payoutFloor?.coinsRemaining ?? 0).toLocaleString()} coins to the ${naira(
-                      account.payoutFloor?.naira ?? 20
+                      account.payoutFloor?.naira ?? 2000
                     )} floor`}
               </p>
             </div>
@@ -414,8 +414,8 @@ export function RewardsView({ onBack }: { onBack: () => void }) {
           <div className="rounded-2xl p-3 bg-gradient-to-b from-[var(--sf-panel)] to-[var(--sf-panel)] border border-purple-400/30 space-y-2">
             <p className="text-[11px] font-bold text-white">Cash out</p>
             <p className="text-[9.5px] text-slate-400">
-              Cash-out starts at {naira(account.payoutFloor?.naira ?? 20)} —{" "}
-              {(account.payoutFloor?.coins ?? 2000).toLocaleString()} coins. Staff transfer it to the
+              Cash-out starts at {naira(account.payoutFloor?.naira ?? 2000)} —{" "}
+              {(account.payoutFloor?.coins ?? 200_000).toLocaleString()} coins. Staff transfer it to the
               account below.
             </p>
             <button

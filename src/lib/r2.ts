@@ -47,6 +47,28 @@ export async function presignUpload(key: string, contentType: string) {
   );
 }
 
+/**
+ * Put a file into R2 from the server.
+ *
+ * The browser used to PUT straight at a presigned URL, which needs a CORS rule on
+ * the bucket that this account has never had — the request was blocked before it
+ * left the tab, and the app blamed the player's connection. Uploading through our
+ * own route removes the browser from the storage path entirely: no CORS, no
+ * preflight, nothing for a phone network to break.
+ */
+export async function putObject(key: string, body: Buffer, contentType: string) {
+  await r2.send(
+    new PutObjectCommand({
+      Bucket: r2Bucket,
+      Key: key,
+      ContentType: contentType,
+      Body: body,
+      ContentLength: body.byteLength,
+    })
+  );
+  return key;
+}
+
 export async function readObject(key: string) {
   const out = await r2.send(new GetObjectCommand({ Bucket: r2Bucket, Key: key }));
   const bytes = await out.Body?.transformToByteArray();

@@ -17,6 +17,7 @@ import {
   pointsFor,
   earnPoints,
   POINT_RULES,
+  RETURN_POINTS,
   pointsToCoins,
   pointsToNaira,
 } from "../src/lib/points";
@@ -78,6 +79,7 @@ async function clean() {
   check("rates · 100 points = 1 coin", pointsToCoins(100), 1);
   check("rates · 245 points = 2 coins", pointsToCoins(245), 2);
   check("rates · 10,000 points = ₦1", pointsToNaira(10_000), 1);
+  check("daily · returning is ₦10", pointsToNaira(RETURN_POINTS), 10);
   check("rates · 2,450 points = ₦0.24", Number(pointsToNaira(2450).toFixed(2)), 0.24);
   check("rules · eight one-time tasks", Object.values(POINT_RULES).filter((r) => r.once).length, 8);
   check("rules · exactly one repeating award", Object.values(POINT_RULES).filter((r) => !r.once).length, 1);
@@ -100,7 +102,7 @@ async function clean() {
 
   // -------------------------------------------------------------- the return
   const first = await earnPoints(USER, "daily_return");
-  check("return · pays 100", first.awarded, 100);
+  check("return · pays ₦10 a day — 1,000 coins", first.awarded, 100_000);
   const second = await earnPoints(USER, "daily_return");
   check("return · refuses a second time today", second.awarded, 0);
   check("return · and says why", /today/i.test(second.reason ?? ""), true);
@@ -121,8 +123,8 @@ async function clean() {
 
   // ------------------------------------------------------------- the balance
   const after = await pointsFor(USER);
-  check("balance · 10 000 + 100 + 10 + 10", after.points, 10_120);
-  check("balance · 101 coins", after.coins, 101);
+  check("balance · 10 000 welcome + 100 000 daily + two tasks", after.points, 110_020);
+  check("balance · 1,100 coins", after.coins, 1_100);
   check("balance · two one-time tasks done (the return is not a task)", after.tasksDone, 2);
   check("balance · returned today", after.returnedToday, true);
 
@@ -186,23 +188,23 @@ async function clean() {
   const paid = await payReferral(mineAgain.code, friend);
   check("referral · a joined friend pays the inviter", paid.awarded, REFERRAL_POINTS);
   check("referral · 2,000 coins", REFERRAL_COINS, 2000);
-  check("referral · exactly one referral reaches the cash-out floor", REFERRAL_COINS, PAYOUT_FLOOR_COINS);
+  check("referral · one friend is ₦20 of the ₦2,000 floor", floorNaira(REFERRAL_POINTS), 20);
   const paidAgain = await payReferral(mineAgain.code, friend);
   check("referral · the same friend cannot pay twice", paidAgain.awarded, 0);
   const selfRef = await payReferral(mineAgain.code, USER);
   check("referral · you cannot refer yourself", selfRef.awarded, 0);
 
   // -------------------------------------------------------- the cash-out floor
-  check("cash-out · the floor is ₦20", PAYOUT_FLOOR_NAIRA, 20);
-  check("cash-out · 2,000 coins of it", PAYOUT_FLOOR_COINS, 2_000);
-  check("cash-out · which is 200,000 points", PAYOUT_THRESHOLD_POINTS, 200_000);
-  check("cash-out · and 200,000 points really is ₦20", floorNaira(200_000), 20);
+  check("cash-out · the floor is ₦2,000", PAYOUT_FLOOR_NAIRA, 2000);
+  check("cash-out · 200,000 coins of it", PAYOUT_FLOOR_COINS, 200_000);
+  check("cash-out · which is 20,000,000 points", PAYOUT_THRESHOLD_POINTS, 20_000_000);
+  check("cash-out · and 20,000,000 points really is ₦2,000", floorNaira(20_000_000), 2000);
   check("cash-out · 10,000 points is ₦1, not ₦10,000", floorNaira(10_000), 1);
 
   {
     const below = await readAccount(PUNTER);
     check("cash-out · an ordinary balance cannot cash out", below.canRequestPayout, false);
-    check("cash-out · and it is told how far away the floor is", below.payoutFloor.naira, 20);
+    check("cash-out · and it is told how far away the floor is", below.payoutFloor.naira, 2000);
     await savePayoutAccount(PUNTER, {
       bankName: "Test Bank",
       accountNumber: "0123456789",
@@ -216,7 +218,7 @@ async function clean() {
     }
     check(
       "cash-out · asking below the floor is refused, in coins",
-      /2,000 coins/.test(refused) && /₦20/.test(refused),
+      /200,000 coins/.test(refused) && /₦2,000/.test(refused),
       true
     );
     console.log(`   (refusal reads: ${refused})`);
@@ -229,8 +231,8 @@ async function clean() {
     const at = await readAccount(USER);
     check("cash-out · at the floor the button unlocks", at.canRequestPayout, true);
     check(
-      "cash-out · a balance sitting above the floor is worth at least ₦20",
-      Math.round(floorNaira(at.points)) >= 20,
+      "cash-out · a balance sitting above the floor is worth at least ₦2,000",
+      Math.round(floorNaira(at.points)) >= 2000,
       true
     );
     check("cash-out · nothing left to reach", at.payoutFloor.coinsRemaining, 0);

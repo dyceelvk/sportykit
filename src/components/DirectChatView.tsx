@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { uploadFile } from "@/lib/upload-client";
 import {
   ArrowLeft,
   Home,
@@ -334,28 +335,18 @@ export function DirectChatView({
     await post("text", text);
   }
 
-  /** Upload to R2 through the presigned URL, then send the audio message. */
+  /** Send a voice note through our own upload route. */
   async function uploadAndSendVoice(blob: Blob, seconds: number) {
     setSending(true);
     try {
       const name = `voice-${Date.now()}.${blob.type.includes("mp4") ? "m4a" : "webm"}`;
-      const prep = await fetch("/api/files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: name, contentType: blob.type, purpose: "voice" }),
-      });
-      const prepData = await prep.json();
-      if (prepData.status !== "ok") {
-        setNotice("Voice upload isn't available right now.");
+      const result = await uploadFile(blob, "voice", name);
+      setSending(false);
+      if (!result.ok || !result.url) {
+        setNotice(result.message ?? "Voice note failed to upload.");
         return;
       }
-      await fetch(prepData.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": blob.type },
-        body: blob,
-      });
-      setSending(false);
-      await post("voice", "", { url: prepData.url as string, seconds });
+      await post("voice", "", { url: result.url, seconds });
     } catch {
       setNotice("Voice note failed to upload.");
     } finally {

@@ -93,6 +93,7 @@ type AccountSubView =
   | "notifications"
   | "preferences"
   | "rewards"
+  | "invite"
   | "help";
 
 export function AccountView({
@@ -216,6 +217,8 @@ export function AccountView({
               ? "Notifications"
               : subView === "preferences"
               ? "Account Preferences"
+              : subView === "invite"
+              ? "Invite a friend"
               : subView === "rewards"
               ? "Rewards"
               : "Help & Support"}
@@ -551,6 +554,29 @@ export function AccountView({
         )}
 
         {/* SUBVIEW: REWARDS — coins, points, payout account, claims */}
+        {subView === "invite" && (
+          <div className="space-y-3">
+            <InviteCard />
+            <div className="scraypr-glass-card rounded-3xl p-5 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">How it pays</h3>
+              <ul className="space-y-1.5 text-[11.5px] leading-relaxed text-slate-400">
+                <li>
+                  · A friend who joins on your link gets{" "}
+                  <span className="font-bold text-emerald-300">{WELCOME_COINS} coins</span> to start.
+                </li>
+                <li>
+                  · You get{" "}
+                  <span className="font-bold text-emerald-300">
+                    {REFERRAL_COINS.toLocaleString()} coins
+                  </span>{" "}
+                  when they sign up — that is ₦20.
+                </li>
+                <li>· Cash-out opens at ₦{PAYOUT_FLOOR_NAIRA.toLocaleString()}, so keep inviting.</li>
+                <li>· A click is not a friend: nothing is paid until the account exists.</li>
+              </ul>
+            </div>
+          </div>
+        )}
         {subView === "rewards" && <RewardsView onBack={() => setSubView("main")} />}
 
         {/* SUBVIEW: ACCOUNT PREFERENCES */}
@@ -700,10 +726,22 @@ export function AccountView({
         onAvatarChanged={(url) => onUpdateUser({ avatarUrl: url })}
       />
 
-      {/* INVITE A FRIEND — on the account screen itself. It is not a settings
-          detail and it is not hidden behind a sub-view: a player who cannot see
-          the link cannot share it. */}
-      <InviteCard />
+      {/* INVITE A FRIEND — the first thing under the profile, opening its own
+          pane. A player who cannot see the link cannot share it. */}
+      <button
+        type="button"
+        onClick={() => setSubView("invite")}
+        className="w-full flex items-center gap-3 rounded-2xl border border-[var(--sf-accent)]/40 bg-[var(--sf-accent)]/[0.10] px-4 py-3.5 cursor-pointer"
+      >
+        <Gift className="h-5 w-5 shrink-0 text-[var(--sf-accent)]" />
+        <span className="min-w-0 flex-1 text-left">
+          <span className="block text-[13px] font-extrabold text-white">Invite a friend</span>
+          <span className="block text-[10.5px] text-slate-300">
+            Earn {REFERRAL_COINS.toLocaleString()} coins each time a friend joins
+          </span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--sf-accent)]" />
+      </button>
 
       {/* Telegram: where match updates are dropped. */}
       <TelegramCard variant="banner" />

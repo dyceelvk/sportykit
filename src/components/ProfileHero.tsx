@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { Camera, Check, Copy, Loader2, ShieldCheck } from "lucide-react";
 import { SportykitLogo } from "./SportykitGraphics";
+import { shrinkImage, uploadFile } from "@/lib/upload-client";
 
 /**
  * Profile hero with the permanent user code and an avatar uploader.
@@ -34,48 +35,33 @@ export function ProfileHero({
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  async function upload(file: File) {
-    if (!file.type.startsWith("image/")) return;
+  async function upload(picked: File) {
+    if (!picked.type.startsWith("image/")) return;
     setBusy(true);
     setError(null);
     try {
-      const prep = await fetch("/api/files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file.name,
-          contentType: file.type,
-          purpose: "avatar",
-        }),
-      });
-      const data = await prep.json();
-      if (data.status !== "ok") {
-        setError("That picture couldn't be uploaded.");
-        return;
-      }
-      const put = await fetch(data.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
-      if (!put.ok) {
-        setError("Upload failed — try a smaller picture.");
+      // Phone cameras hand over files far bigger than anyone needs for a 76 px
+      // avatar, and bigger than the server will accept. Shrink first.
+      const file = await shrinkImage(picked, 512);
+      const result = await uploadFile(file, "avatar", "avatar.jpg");
+      if (!result.ok || !result.url) {
+        setError(result.message ?? "That picture couldn't be uploaded.");
         return;
       }
       const save = await fetch("/api/scraypr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "set_avatar", avatarUrl: data.url }),
+        body: JSON.stringify({ action: "set_avatar", avatarUrl: result.url }),
       });
       const saved = await save.json();
       if (saved.status === "ok") {
-        setUrl(data.url as string);
-        onAvatarChanged?.(data.url as string);
+        setUrl(result.url);
+        onAvatarChanged?.(result.url);
       } else {
         setError(saved.message ?? "Couldn't save that picture.");
       }
     } catch {
-      setError("Upload failed — check your connection.");
+      setError("That picture couldn't be uploaded. Try another one.");
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";

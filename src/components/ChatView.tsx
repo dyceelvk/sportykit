@@ -21,6 +21,7 @@ import { TelegramCard } from "./TelegramCard";
 import { WatchTogether } from "./WatchTogether";
 import { ChatInbox } from "./ChatInbox";
 import { EXTERNAL_LINK_PROPS, TELEGRAM_CHANNEL_URL } from "@/lib/community";
+import { uploadFile } from "@/lib/upload-client";
 
 export interface ChatConversation {
   id: string;
@@ -99,28 +100,19 @@ export function ChatView({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  /** Upload a predictor photo to Cloudflare R2, then attach it to the chat. */
+  /** Send a photo from the device, through our own upload route. */
   async function handleDeviceUpload(file: File) {
     if (!file.type.startsWith("image/")) return;
     setUploading(true);
     try {
-      const res = await fetch("/api/files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name, contentType: file.type }),
-      });
-      const data = await res.json();
-      if (data.status === "ok" && data.uploadUrl) {
-        await fetch(data.uploadUrl, {
-          method: "PUT",
-          headers: { "Content-Type": file.type },
-          body: file,
-        });
-        setSelectedImage(data.url);
+      const result = await uploadFile(file, "chat");
+      if (result.ok && result.url) {
+        setSelectedImage(result.url);
         setShowPhotoPicker(false);
+      } else {
+        // Surface the server's reason in the console; the picker closes either way.
+        console.error("chat upload:", result.message);
       }
-    } catch (err) {
-      console.error("R2 upload failed:", err);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

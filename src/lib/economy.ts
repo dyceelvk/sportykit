@@ -15,8 +15,9 @@ export const POINTS_PER_NAIRA = POINTS_PER_COIN * COINS_PER_NAIRA; // 10,000
 
 /** Every completed task pays this, once. */
 export const TASK_POINTS = 10;
-/** Coming back pays this, every day. */
-export const RETURN_POINTS = 100;
+/** Coming back pays ₦10 a day — 1,000 coins, 100,000 points. */
+export const DAILY_COINS = 1_000;
+export const RETURN_POINTS = DAILY_COINS * POINTS_PER_COIN;
 /** Signing up pays 100 coins (10,000 points = ₦1), once. */
 export const WELCOME_COINS = 100;
 export const WELCOME_POINTS = WELCOME_COINS * POINTS_PER_COIN;
@@ -27,14 +28,15 @@ export const REFERRAL_POINTS = REFERRAL_COINS * POINTS_PER_COIN;
 export const REFERRAL_CAP = 100;
 
 /**
- * THE CASH-OUT FLOOR: ₦20 — 2,000 coins, 200,000 points.
+ * THE CASH-OUT FLOOR: ₦2,000 — 200,000 coins, 20,000,000 points.
  *
- * Deliberately the same size as one referral, so inviting one friend who stays
- * is enough to cash out. Below it the button is not offered at all.
+ * Below it the button is not offered at all; the Account screen counts down the
+ * coins still owed instead. At ₦10 a day from returning and ₦20 a referral, the
+ * honest arithmetic is on the rewards screen, not buried here.
  */
-export const PAYOUT_FLOOR_NAIRA = 20;
-export const PAYOUT_FLOOR_COINS = PAYOUT_FLOOR_NAIRA * COINS_PER_NAIRA; // 2,000
-export const PAYOUT_THRESHOLD_POINTS = PAYOUT_FLOOR_COINS * POINTS_PER_COIN; // 200,000
+export const PAYOUT_FLOOR_NAIRA = 2_000;
+export const PAYOUT_FLOOR_COINS = PAYOUT_FLOOR_NAIRA * COINS_PER_NAIRA; // 200,000
+export const PAYOUT_THRESHOLD_POINTS = PAYOUT_FLOOR_COINS * POINTS_PER_COIN; // 20,000,000
 
 export const pointsToCoins = (points: number) => Math.floor(Math.max(0, points) / POINTS_PER_COIN);
 export const coinsToNaira = (coins: number) => Math.max(0, coins) / COINS_PER_NAIRA;
